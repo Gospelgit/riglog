@@ -13,6 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
+const APP_VERSION = "9 Dec 2026 (departments)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -359,7 +360,7 @@ function vMore() {
   <div class="card"><h3 style="margin-top:0">Checklist library</h3><p class="small mut">${templateNames().length} equipment types available. Import your own library as CSV with columns: equipment, frequency (Daily / Weekly / Hours/Periodic), interval, activity, requirement, acceptance.</p>
   <div class="row"><button class="btn" data-act="importLib">Import CSV library</button>${tpl.length ? `<span class="small mut">${tpl.length} imported</span>` : ""}</div></div>
   <div class="card"><h3 style="margin-top:0">Data</h3><p class="small mut">Records save on this device first and sync when there is signal. Pending: ${outbox.length}.</p><div class="row"><button class="btn" data-act="demo">Load sample data</button><button class="btn d" data-act="clearDemo">Remove sample data</button></div></div></div>
-  <p class="small mut" style="margin-top:18px">Status codes: ${CODES.map(c => `<b>${c[0] === "NA" ? "N/A" : c[0]}</b> ${c[1]}`).join(" · ")}</p>`;
+  <p class="small mut" style="margin-top:18px">RigLog version ${APP_VERSION} · Status codes: ${CODES.map(c => `<b>${c[0] === "NA" ? "N/A" : c[0]}</b> ${c[1]}`).join(" · ")}</p>`;
 }
 
 // ---------- sheets (forms) ----------
