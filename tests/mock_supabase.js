@@ -81,6 +81,9 @@
         c.join_policy = a.p_policy; c.extra_domains = ds; return ok(null); }
       const owner = c => store.members.some(m => m.company_id === c && m.user_id === uid() && m.role === "Owner");
       const adm = c => store.members.some(m => m.company_id === c && m.user_id === uid() && ["Owner","Admin"].includes(m.role));
+      if (fn === "request_status") { if (a.p_kind === "member") { const t = store.members.find(m => m.user_id === a.p_ref && adm(m.company_id)); return ok(t ? [{waiting: t.approved === false, company_id: t.company_id, handled_by: null}] : []); }
+        if (a.p_kind === "team") { const t = (store.team_requests || []).find(r => r.id === a.p_ref); return ok(t ? [{waiting: t.status === "pending", company_id: t.company_id, handled_by: null}] : []); }
+        if (a.p_kind === "action") { const t = (store.approvals || []).find(r => r.id === a.p_ref); return ok(t ? [{waiting: t.status === "pending", company_id: t.company_id, handled_by: t.decided_name || null}] : []); } return ok([]); }
       if (fn === "waiting_members") { if (!adm(a.p_company)) return ok([]); return ok(store.members.filter(m => m.company_id === a.p_company && m.approved === false).map(m => ({user_id: m.user_id, name: m.name, email: m.email}))); }
       if (fn === "approve_member") { if (!adm(a.p_company)) return err("only the owner or an admin can approve people"); const t = store.members.find(m => m.company_id === a.p_company && m.user_id === a.p_user && m.approved === false); if (!t) return err("nobody waiting with that id");
         if (a.p_approve) t.approved = true; else store.members = store.members.filter(m => m !== t); return ok(null); }

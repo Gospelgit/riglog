@@ -32,8 +32,12 @@ with sync_playwright() as p:
     fresh(O); O.evaluate("location.hash='#dashboard'"); O.wait_for_timeout(900)
     print("owner sees:", O.inner_text("#waitBox").replace("\n"," / ")[:160]); O.screenshot(path="/tmp/ja_owner.png")
     fresh(S); S.wait_for_timeout(300); print("staff sees waiting card:", S.locator("#waitBox .card").count())
+    kid=[m for m in STORE["members"] if m["name"]=="Kunle"][0]["user_id"]
+    O.goto(U+"?approve=member."+kid); O.wait_for_timeout(1500); print("email link (waiting):", O.locator(".aumsg.on").first.inner_text(), "| url cleaned:", "approve" not in O.url, "| flashed box:", O.locator("#waitBox .card").count())
+    O.screenshot(path="/tmp/link_waiting.png")
     O.click("#waitBox [data-act=wApprove]"); O.wait_for_timeout(600); print("after approve:", O.inner_text("#toast"), "| box empty:", O.inner_text("#waitBox")=="")
-    pull(O); fresh(K); K.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); K.wait_for_timeout(800); print("kunle after check:", "Which team" in K.inner_text("#view"))
+    pull(O); O.add_init_script("window.__SB="+json.dumps(STORE)); O.goto(U+"?approve=member."+kid); O.wait_for_timeout(1500); print("email link (handled):", O.locator(".aumsg.on").first.inner_text())
+    fresh(K); K.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); K.wait_for_timeout(800); print("kunle after check:", "Which team" in K.inner_text("#view"))
     # decline flow
     pull(K); Y=page(b); signup(Y,"yemi@yahoo.com","Yemi",code); Y.click("[data-act=coJoinRequest]"); Y.wait_for_timeout(800); pull(Y)
     fresh(O); O.on("dialog", lambda d: d.accept()); O.click("#waitBox [data-act=wDecline]"); O.wait_for_timeout(600); print("decline:", O.inner_text("#toast")); pull(O)

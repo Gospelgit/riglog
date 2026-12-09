@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (approval for personal emails)";
+const APP_VERSION = "9 Dec 2026 (approval emails)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -546,6 +546,7 @@ function render() {
   v.innerHTML = gate ? vAccount() : tgate ? vTeamPick() : ({dashboard: vDash, drilling: vDrill, schedule: vSched, equipment: vEquip, work: vWork, permits: vPermits, more: vMore})[view]();
   if (!gate && !tgate && view === "more") { vTeamLoad(); loadTeamCode(); if (openHandover) { openHandover = false; const hb = $("#handoverBox"); if (hb) setTimeout(() => hb.scrollIntoView({block: "center"}), 50); } }
   if (!gate && !tgate && (view === "more" || view === "dashboard")) { loadRequests(); loadApprovals(); loadWaiting(); }
+  if (!gate && !tgate) openApproveLink();
   document.querySelectorAll("table.stack").forEach(tb => { const hs = [...tb.querySelectorAll("thead th")].map(h => h.textContent); tb.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => td.setAttribute("data-l", hs[i] || ""))); });
   scrollTo(0, y); setSync(); hydrateMedia();
   if (!gate && sb && acct && acct.role === "Owner" && acct.companyId && !acct.brandAsked && !brandShown && online() && !$("#sheet").classList.contains("on")) { brandShown = true; setTimeout(() => brandSheet(), 0); }
@@ -560,9 +561,9 @@ function vDash() {
   const activePTW = list("ptws").filter(p => ["Approved", "Active"].includes(p.status)).length;
   const urgent = ps.filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].sort - b[1].sort).slice(0, 12);
   const toSign = list("records").filter(r => r.status !== "Verified").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-  if (!list("equipment").length) return `<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
+  if (!list("equipment").length) return `${linkBanner()}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
   const inbox = myInbox();
-  return `${inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : ""}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
+  return `${linkBanner()}${inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : ""}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
   <div class="grid g4" style="margin-bottom:18px"><a class="stat r" href="#schedule"><b>${n("r")}</b><span>Overdue</span></a><a class="stat a" href="#schedule"><b>${n("a")}</b><span>Due soon</span></a>
   <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
   <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
@@ -1573,11 +1574,33 @@ async function loadWaiting() {
 }
 document.addEventListener("click", async e => {
   const t = e.target.closest("[data-act=wApprove],[data-act=wDecline]"); if (!t) return;
-  const yes = t.dataset.act === "wApprove";
+  const yes = t.dataset.act === "wApprove"; linkNote = null;
   if (!yes && !confirm(`Decline ${t.dataset.name}? They won't get access.`)) return;
   t.disabled = true;
   const r = await sb.rpc("approve_member", {p_company: acct.companyId, p_user: t.dataset.id, p_approve: yes});
   toast(r.error ? r.error.message : yes ? "Approved. They can now pick their team." : "Declined");
   loadWaiting(); loadPeople(); if (view === "more") vTeamLoad();
 });
+
+// ---------- links in approval emails: ?approve=<member|team|action>.<id> ----------
+// Opens Today at the request. If it was already approved or declined, says so.
+let linkNote = null;
+try { const a = new URLSearchParams(location.search).get("approve");
+  if (a) { sessionStorage.setItem("riglog:approveLink", a); history.replaceState(null, "", location.pathname + (location.hash || "#dashboard")); } } catch {}
+addEventListener("hashchange", () => { if (!location.hash.startsWith("#dashboard")) linkNote = null; });
+const linkBanner = () => { const n = linkNote; if (!n) return "";
+  return `<div class="aumsg on ${n.waiting ? "info" : "ok"}" style="margin-bottom:14px">${esc(n.text)}</div>`; };
+async function openApproveLink() {
+  let v = null; try { v = sessionStorage.getItem("riglog:approveLink"); } catch {}
+  if (!v || !sb || !online()) return;
+  try { sessionStorage.removeItem("riglog:approveLink"); } catch {}
+  const [kind, ref] = v.split(".");
+  const box = {member: "#waitBox", team: "#reqBox", action: "#apprBox"}[kind]; if (!box || !ref) return;
+  const r = await sb.rpc("request_status", {p_kind: kind, p_ref: ref});
+  const row = r.data && r.data[0];
+  if (!row || !row.waiting) linkNote = {waiting: false, text: row && row.handled_by ? `This request has already been handled by ${row.handled_by}. Nothing more to do.` : "This request has already been handled. Nothing more to do."};
+  else linkNote = {waiting: true, text: "Here's the request from your email. Approve or decline it below."};
+  if (view !== "dashboard") location.hash = "#dashboard"; else render();
+  if (row && row.waiting) setTimeout(() => { const b = $(box); if (b) { b.scrollIntoView({block: "center"}); b.classList.add("flash"); setTimeout(() => b.classList.remove("flash"), 2500); } }, 900);
+}
 }
