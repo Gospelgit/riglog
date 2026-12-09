@@ -31,7 +31,6 @@ with sync_playwright() as p:
     print("cementing tabs:", tabs(B))
     B.goto(U+"#equipment"); B.wait_for_timeout(400); print("cementing sees:", sorted(B.eval_on_selector_all("tr[data-eq] td:first-child","e=>e.map(x=>x.innerText)")), "| picker:", B.locator("#deptSel").count(), "| pill:", B.locator("main .pill.b").first.inner_text())
     B.goto(U+"#drilling"); B.wait_for_timeout(300); print("cementing #drilling redirects:", B.inner_text("main")[:20].replace("\n"," "))
-    B.goto(U+"#more"); B.wait_for_timeout(400); print("my team select:", B.eval_on_selector("#meTeam","s=>s.options[s.selectedIndex].text"))
     STORE.clear(); STORE.update(B.evaluate("window.__SB"))
     A.evaluate("s=>{const t=window.__SB;Object.keys(t).forEach(k=>delete t[k]);Object.assign(t,s)}", STORE); A.evaluate("dispatchEvent(new Event('online'))"); A.wait_for_timeout(1200)
     A.goto(U+"#equipment"); A.wait_for_timeout(400); A.select_option("#deptSel","all"); A.wait_for_timeout(300)

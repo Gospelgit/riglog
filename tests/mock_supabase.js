@@ -29,6 +29,12 @@
         if (ord) rows.sort((a, b) => a[ord] < b[ord] ? -1 : 1);
         return ok(JSON.parse(JSON.stringify(rows.slice(0, lim))));
       }
+      if (table === "team_requests") {
+        store.team_requests = store.team_requests || [];
+        const me = m => store.members.find(x => x.company_id === m.company_id && x.user_id === uid());
+        let rows = store.team_requests.filter(r => r.user_id === uid() || (me(r) && (me(r).role === "Owner" || (me(r).team === r.team && me(r).team_lead)))).filter(r => f.every(fn => fn(r)));
+        return ok(JSON.parse(JSON.stringify(rows.slice(0, lim))));
+      }
       if (table === "members") {
         if (mode === "update") { store.members.filter(m => m.user_id === uid()).filter(m => f.every(fn => fn(m))).forEach(m => Object.assign(m, {name: payload.name})); return ok(null); }
         let rows = store.members.filter(m => isMember(m.company_id) || m.user_id === uid()).filter(r => f.every(fn => fn(r)));
@@ -57,6 +63,16 @@
       if (fn === "transfer_ownership") { if (!owner(a.p_company)) return err("only the company owner can transfer ownership"); store.members.find(m => m.company_id === a.p_company && m.user_id === a.p_new_owner).role = "Owner"; store.members.find(m => m.company_id === a.p_company && m.user_id === uid()).role = a.p_my_new_role; return ok(null); }
       if (fn === "leave_company") { const others = store.members.filter(m => m.company_id === a.p_company && m.user_id !== uid()); if (owner(a.p_company) && others.length && !others.some(m => m.role === "Owner")) return err("transfer ownership before leaving"); store.members = store.members.filter(m => !(m.company_id === a.p_company && m.user_id === uid())); return ok(null); }
       if (fn === "delete_company") { if (!owner(a.p_company)) return err("only owner"); const c = store.companies.find(c => c.id === a.p_company); if (c.name.toLowerCase() !== a.p_confirm_name.trim().toLowerCase()) return err("company name does not match"); store.companies = store.companies.filter(x => x.id !== c.id); store.members = store.members.filter(m => m.company_id !== c.id); store.records = store.records.filter(r => r.company_id !== c.id); return ok(null); }
+      store.team_codes = store.team_codes || []; store.team_requests = store.team_requests || [];
+      const meIn = c => store.members.find(m => m.company_id === c && m.user_id === uid());
+      const isLead = (c, t) => { const m = meIn(c); return m && m.team === t && m.team_lead; };
+      const codeOf = (c, t) => { let x = store.team_codes.find(z => z.company_id === c && z.team === t); if (!x) { x = {company_id: c, team: t, code: Math.random().toString(16).slice(2, 8).toUpperCase()}; store.team_codes.push(x); } return x.code; };
+      if (fn === "create_team") { if (!meIn(a.p_company)) return err("not a member"); if (store.team_codes.some(z => z.company_id === a.p_company && z.team === a.p_team) && !owner(a.p_company)) return err("this team already exists: ask its lead for the code"); const c = codeOf(a.p_company, a.p_team); Object.assign(meIn(a.p_company), {team: a.p_team, team_lead: true}); return ok(c); }
+      if (fn === "team_code") { if (!(owner(a.p_company) || isLead(a.p_company, a.p_team))) return err("only the team lead or owner can see the team code"); return ok(codeOf(a.p_company, a.p_team)); }
+      if (fn === "join_team") { const x = store.team_codes.find(z => z.company_id === a.p_company && z.code === a.p_code.trim().toUpperCase()); if (!x) return err("team code not found"); Object.assign(meIn(a.p_company), {team: x.team, team_lead: false}); return ok(x.team); }
+      if (fn === "request_team") { store.team_requests.push({id: crypto.randomUUID(), company_id: a.p_company, team: a.p_team, user_id: uid(), name: meIn(a.p_company).name, message: a.p_message || "", status: "pending", created_at: new Date().toISOString()}); return ok(null); }
+      if (fn === "decide_request") { const r = store.team_requests.find(x => x.id === a.p_request); if (!(owner(r.company_id) || isLead(r.company_id, r.team))) return err("only the team lead or owner can decide"); r.status = a.p_approve ? "approved" : "declined"; if (a.p_approve) Object.assign(store.members.find(m => m.company_id === r.company_id && m.user_id === r.user_id), {team: r.team, team_lead: false}); return ok(null); }
+      if (fn === "set_member_team") { if (!owner(a.p_company)) return err("only owner"); Object.assign(store.members.find(m => m.company_id === a.p_company && m.user_id === a.p_user), {team: a.p_team || null, team_lead: !!a.p_lead}); return ok(null); }
       if (fn === "set_member_role") { const me = store.members.find(m => m.company_id === a.p_company && m.user_id === uid()); if (!me || me.role !== "Owner") return err("only the company owner can change roles"); store.members.find(m => m.user_id === a.p_user).role = a.p_role; return ok(null); }
     }
   })};
