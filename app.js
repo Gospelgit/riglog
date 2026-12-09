@@ -174,7 +174,7 @@ function linkCompany(next) {
 }
 const needsAccount = () => sb && (!acct || !acct.companyId);
 async function authAction(kind) {
-  const email = val("auEmail"), pw = val("auPw"), msg = $("#auMsg");
+  const email = val("auEmail"), pw = val("auPw"), msg = $(kind === "create" ? "#auMsg2" : "#auMsg");
   const say = m => { if (msg) msg.textContent = m; };
   if (!online()) return say("You need signal to sign in the first time. After that RigLog works offline.");
   try {
@@ -186,7 +186,10 @@ async function authAction(kind) {
       if (error) return say(error.message);
       if (!data.session) return say("Check your email and tap the confirmation link, then sign in here.");
     } else if (kind === "create" || kind === "join") {
-      const name = val("coMe"); if (!name) return say("Enter your name. It goes on your sign-offs.");
+      const name = val(kind === "create" ? "coMe2" : "coMe"); if (!name) return say("Enter your name. It goes on your sign-offs.");
+      if (kind === "create" && val("coName").length < 2) return say("Enter your company name.");
+      if (kind === "join" && !val("coCode")) return say("Enter the join code.");
+      say("Working…");
       const r = kind === "create" ? await sb.rpc("create_company", {p_name: val("coName"), p_member_name: name})
                                   : await sb.rpc("join_company", {p_code: val("coCode"), p_member_name: name});
       if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message);
@@ -214,8 +217,10 @@ function vAccount() {
     <div class="f"><label for="coCode">Join code</label><input type="text" id="coCode" autocapitalize="characters"></div>
     <div class="f"><label for="coMe">Your name (used for sign-offs)</label><input type="text" id="coMe"></div><button class="btn p" data-act="coJoin">Join</button></div>
     <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company. You become its owner.</p>
-    <div class="f"><label for="coName">Company name</label><input type="text" id="coName"></div><button class="btn" data-act="coCreate">Create company</button></div></div>
-    <p class="small" id="auMsg" role="status" style="margin-top:10px"></p>`;
+    <div class="f"><label for="coName">Company name</label><input type="text" id="coName"></div>
+    <div class="f"><label for="coMe2">Your name (used for sign-offs)</label><input type="text" id="coMe2"></div><button class="btn p" data-act="coCreate">Create company</button>
+    <p class="small" id="auMsg2" role="status" style="margin-top:10px;color:var(--red,#b42318)"></p></div></div>
+    <p class="small" id="auMsg" role="status" style="margin-top:10px;color:var(--red,#b42318)"></p>`;
 }
 async function vTeamLoad() {
   const box = $("#team"); if (!box || !sb || !online()) return;
