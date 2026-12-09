@@ -13,8 +13,8 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (predictions)";
-const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments"];
+const APP_VERSION = "9 Dec 2026 (drilling reports)";
+const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem("riglog:" + k, JSON.stringify(v)); } catch {} };
@@ -342,15 +342,16 @@ const nextNo = (t, pre) => pre + "-" + String(list(t).reduce((m, o) => Math.max(
 
 // ---------- view shell ----------
 let view = "dashboard", woMode = "board", query = "";
-function go() { const h = location.hash.slice(1), prev = view; view = ["dashboard","schedule","equipment","work","permits","more"].includes(h) ? h : "dashboard"; if (prev !== view) query = ""; render(); }
+function go() { const h = location.hash.slice(1), prev = view; view = ["dashboard","drilling","schedule","equipment","work","permits","more"].includes(h) ? h : "dashboard"; if (prev !== view) query = ""; render(); }
 addEventListener("hashchange", go);
 function render() {
   $("#siteName").textContent = site || "";
   document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.v === view));
   const v = $("#view"); const y = scrollY;
   const gate = needsAccount(); $("#tabs").style.display = gate ? "none" : "";
-  v.innerHTML = gate ? vAccount() : ({dashboard: vDash, schedule: vSched, equipment: vEquip, work: vWork, permits: vPermits, more: vMore})[view]();
+  v.innerHTML = gate ? vAccount() : ({dashboard: vDash, drilling: vDrill, schedule: vSched, equipment: vEquip, work: vWork, permits: vPermits, more: vMore})[view]();
   if (!gate && view === "more") vTeamLoad();
+  document.querySelectorAll("table.stack").forEach(tb => { const hs = [...tb.querySelectorAll("thead th")].map(h => h.textContent); tb.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => td.setAttribute("data-l", hs[i] || ""))); });
   scrollTo(0, y); setSync();
 }
 const planRow = p => { const d = due(p); return `<div class="item ${d.st}" data-plan="${esc(p.id)}"><div><div class="t">${esc(p.title)}</div><div class="m">${esc(eqName(p.equipmentId))}${p.ptwRequired ? " · PTW" : ""}</div></div><div class="end"><span class="pill ${pillOf(d.st)}">${esc(d.label)}</span>${d.next ? `<div class="m">next ${esc(d.next)}</div>` : ""}</div></div>`; };
@@ -550,11 +551,12 @@ function readPTW(p) {
 document.addEventListener("change", e => { if (e.target.id === "deptSel") { deptFilter = e.target.value; lsSet("deptFilter", deptFilter); render(); } });
 document.addEventListener("input", e => { if (e.target.id === "q") { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
+  const t = e.target.closest("[data-rpt],[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
   if (!t) { if (e.target.id === "sheet") close(); return; }
   if (t.dataset.c) { const box = t.parentElement; box.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === t)); return; }
   if (t.dataset.clear) { const p = pads[t.dataset.clear]; p.c.getContext("2d").clearRect(0, 0, p.c.width, p.c.height); p.used = false; return; }
   if (t.dataset.sign) return sign(t.dataset.sign);
+  if (t.dataset.rpt) return rptForm(S.reports[t.dataset.rpt]);
   if (t.dataset.sf) { vSched.f = t.dataset.sf; return render(); }
   if (t.dataset.wm) { woMode = t.dataset.wm; return render(); }
   const a = t.dataset.act;
@@ -570,6 +572,9 @@ document.addEventListener("click", async e => {
     case "close": return close();
     case "newEq": return eqForm(null);
     case "setup": return setupSheet(t.dataset.dept || "");
+    case "newRpt": return rptForm(null);
+    case "saveRpt": return saveRpt(id);
+    case "delRpt": if (t.dataset.sure) { remove("reports", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
     case "addHist": { const eq = S.equipment[id]; const d = val("h_date"); if (!d) return toast("Pick the date");
       eq.history = (eq.history || []).concat([{id: uid(), date: d, hours: num(val("h_hours")), what: val("h_what")}]); save("equipment", eq, "Past failure logged"); toast("Added"); eqForm(eq); const lg = $("#logPast"); if (lg) lg.open = true; return; }
     case "delHist": { const eq = S.equipment[id]; eq.history = (eq.history || []).filter(h => h.id !== t.dataset.h); save("equipment", eq, "Past failure removed"); return eqForm(eq); }
@@ -762,9 +767,108 @@ async function exportXlsx() {
   add("Work orders", list("workorders").map(w => ({"WO no.": w.no, Date: w.date, Equipment: eqName(w.equipmentId), Type: w.type, Description: w.description, "PTW no.": w.ptwNo, Priority: w.priority, Status: w.status, Result: w.result, "Assigned to": w.assignee, Findings: w.findings, "Corrective action": w.corrective, Parts: w.parts, "Labour h": w.labour, "Downtime h": w.downtime, Completed: w.completed})));
   add("Permits", list("ptws").map(p => ({"PTW no.": p.no, Date: p.date, Types: (p.types || []).join(", "), Equipment: eqName(p.equipmentId), Location: p.location, Description: p.description, Status: p.status, "Valid from": p.validFrom, "Valid to": p.validTo, "Performing": p.sig.perf?.name, "Issued by": p.sig.iss?.name, "Approved by": p.sig.appr?.name, Closed: p.closedAt})));
   add("Inspection records", list("records").flatMap(r => r.items.map(it => ({Date: r.date, Equipment: eqName(r.equipmentId), Task: r.title, Activity: it.activity, Code: it.code === "NA" ? "N/A" : it.code, Note: it.note, Technician: r.sig.tech?.name, Supervisor: r.sig.sup?.name, "Rig manager": r.sig.mgr?.name, Status: r.status}))));
+  add("Shift reports", list("reports").sort((a, b) => (a.well + a.date + String(a.startHr).padStart(2, "0")).localeCompare(b.well + b.date + String(b.startHr).padStart(2, "0"))).map(r => ({Well: r.well, Rig: r.rig, Date: r.date, "Start hr": r.startHr, Section: r.section, "Depth from ft": r.depthFrom, "Depth to ft": r.depthTo, "Drilling h": r.drillHrs, "ROP ft/h": ropOf(r) != null ? +ropOf(r).toFixed(1) : "", "WOB klb": r.wob, RPM: r.rpm, "Flow gpm": r.flow, "SPP psi": r.spp, "Torque on": r.torqueOn, "Torque off": r.torqueOff, "Pick-up klb": r.pickUp, "Slack-off klb": r.slackOff, "Rotating klb": r.rotWt, "MW in": r.mwIn, "MW out": r.mwOut, "Losses bbl/h": r.lossBph, "BG gas": r.bgGas, "Max gas": r.maxGas, Lithology: r.lith, Remarks: r.remarks, Warnings: flagsFor(r).map(x => x.what).join("; "), "Logged by": r.by})));
   const out = X.write(wb, {bookType: "xlsx", type: "array"});
   download("riglog-" + today() + ".xlsx", new Blob([out], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
 }
+
+// ---------- shift drilling reports ----------
+// Crews log each shift. RigLog compares the shift with the last three on the same well and
+// raises plain-language flags when torque, drag, pressure, losses, gas or ROP move the wrong way.
+// The thresholds are starting rules for the pilot, not a model; the logged data later trains one.
+const RULES = {torquePct: 20, dragPct: 20, dragAbs: 10, sppPct: 10, flowPct: 5, ropDropPct: 40, lossBph: 0, lossRiseX: 2, lossRed: 20, gasX: 2, mwDiff: 0.2};
+let drillWell = lsGet("drillWell", "");
+const reportsOf = well => list("reports").filter(r => r.well === well).sort((a, b) => (a.date + String(a.startHr).padStart(2, "0")).localeCompare(b.date + String(b.startHr).padStart(2, "0")));
+const wells = () => [...new Set(list("reports").map(r => r.well).filter(Boolean))].sort();
+const avg = a => { const v = a.filter(x => x != null && x !== "" && !isNaN(x)).map(Number); return v.length ? v.reduce((p, c) => p + c, 0) / v.length : null; };
+const pct = (now, base) => base ? (now - base) / base * 100 : 0;
+const ropOf = r => r.drillHrs > 0 && r.depthTo > r.depthFrom ? (r.depthTo - r.depthFrom) / r.drillHrs : null;
+const dragOf = r => r.pickUp != null && r.rotWt != null && r.pickUp !== "" && r.rotWt !== "" ? r.pickUp - r.rotWt : null;
+function flagsFor(r) {
+  const prev = reportsOf(r.well).filter(x => x.id !== r.id && (x.date + String(x.startHr).padStart(2, "0")) < (r.date + String(r.startHr).padStart(2, "0"))).slice(-3);
+  const f = [], add = (lvl, what, hint) => f.push({lvl, what, hint});
+  const has = v => v != null && v !== "" && !isNaN(v);
+  if (prev.length) {
+    const tq = avg(prev.map(x => x.torqueOn));
+    if (has(r.torqueOn) && tq && pct(r.torqueOn, tq) >= RULES.torquePct) add("a", `Torque up ${Math.round(pct(r.torqueOn, tq))}% on the last ${prev.length} shift${prev.length > 1 ? "s" : ""}`, "Watch for tight hole, poor hole cleaning or a formation change.");
+    const dg = avg(prev.map(dragOf)), d = dragOf(r);
+    if (d != null && dg != null && (pct(d, dg) >= RULES.dragPct && d - dg >= RULES.dragAbs * 0.5 || d - dg >= RULES.dragAbs)) add("a", `Overpull up ${Math.round(d - dg)} klb (now ${Math.round(d)} klb)`, "Rising drag can mean cuttings build-up or a tight spot. Consider a wiper trip or extra circulation.");
+    const sp = avg(prev.map(x => x.spp)), fl = avg(prev.map(x => x.flow));
+    if (has(r.spp) && sp && (!fl || !has(r.flow) || Math.abs(pct(r.flow, fl)) <= RULES.flowPct)) {
+      const ch = pct(r.spp, sp);
+      if (ch <= -RULES.sppPct) add("r", `Pump pressure down ${Math.round(-ch)}% at the same flow`, "A pressure drop at constant flow can mean a washout in the string. Check surface lines, then consider pulling to inspect.");
+      if (ch >= RULES.sppPct) add("a", `Pump pressure up ${Math.round(ch)}% at the same flow`, "Rising pressure can mean a pack-off, plugged nozzle or mud property change.");
+    }
+    const rp = avg(prev.map(ropOf)), ro = ropOf(r);
+    if (ro != null && rp && pct(ro, rp) <= -RULES.ropDropPct) add("a", `ROP down ${Math.round(-pct(ro, rp))}% (${ro.toFixed(1)} vs ${rp.toFixed(1)} ft/h)`, "Could be a harder formation, bit wear or balling. Compare with lithology and gas.");
+    const lp = avg(prev.map(x => x.lossBph));
+    if (has(r.lossBph) && r.lossBph > 0 && lp && r.lossBph >= lp * RULES.lossRiseX) add("r", `Losses rising: ${r.lossBph} bbl/h (was about ${lp.toFixed(1)})`, "Rising losses can lead to total loss and well control trouble. Consider LCM, lower flow or mud weight review.");
+  }
+  // Steady background seepage is normal on many wells, so losses are flagged when they start, jump or get large.
+  if (has(r.lossBph) && !f.some(x => x.what.startsWith("Losses"))) {
+    const lp0 = avg(prev.map(x => x.lossBph));
+    if (r.lossBph >= RULES.lossRed) add("r", `Losses ${r.lossBph} bbl/h`, "Heavy losses. Review flow rate, mud weight and LCM; watch the trip tank closely.");
+    else if (r.lossBph > 0 && prev.length && !lp0) add("a", `Losses started: ${r.lossBph} bbl/h`, "Keep watching the trip tank and pit volumes.");
+  }
+  if (has(r.maxGas) && has(r.bgGas) && r.bgGas > 0 && r.maxGas >= r.bgGas * RULES.gasX) add("a", `Gas peak ${r.maxGas} units (${(r.maxGas / r.bgGas).toFixed(1)}× background)`, "Watch for gas-cut mud and flow on connections.");
+  if (has(r.mwIn) && has(r.mwOut) && r.mwIn - r.mwOut >= RULES.mwDiff - 1e-9) add("a", `Mud weight out ${r.mwOut} vs in ${r.mwIn} ppg`, "Lighter mud coming out can mean gas or water influx. Check for flow.");
+  return f;
+}
+const worst = f => f.some(x => x.lvl === "r") ? "r" : f.length ? "a" : "g";
+function spark(vals, label, unit) {
+  const v = vals.map(x => x == null || x === "" || isNaN(x) ? null : +x), ok = v.filter(x => x != null);
+  if (ok.length < 2) return "";
+  const W = 220, H = 44, mn = Math.min(...ok), mx = Math.max(...ok), sx = i => 4 + i * (W - 8) / Math.max(1, v.length - 1), sy = y => H - 6 - (mx === mn ? .5 : (y - mn) / (mx - mn)) * (H - 12);
+  const pts = v.map((y, i) => y == null ? null : `${sx(i).toFixed(1)},${sy(y).toFixed(1)}`).filter(Boolean).join(" ");
+  return `<div class="card" style="padding:10px"><div class="small mut">${esc(label)}</div><div><b>${esc(String(Math.round(ok[ok.length - 1] * 10) / 10))}</b> <span class="small mut">${esc(unit)}</span></div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(label)} trend"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg></div>`;
+}
+function vDrill() {
+  const ws = wells(); if (!drillWell || !ws.includes(drillWell)) drillWell = ws[ws.length - 1] || "";
+  const rs = drillWell ? reportsOf(drillWell) : [];
+  const last = rs[rs.length - 1], lf = last ? flagsFor(last) : [];
+  const recent = rs.slice(-12);
+  return `<h2>Drilling</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newRpt">New shift report</button>
+    ${ws.length ? `<select id="wellSel" aria-label="Well" style="max-width:220px">${ws.map(w => `<option ${w === drillWell ? "selected" : ""}>${esc(w)}</option>`).join("")}</select>` : ""}</div>
+  ${!rs.length ? `<div class="empty">No shift reports yet. Log each shift's depth, drilling hours, torque, drag, pump pressure, mud weight, losses and gas. RigLog compares every shift with the last three and flags anything moving the wrong way.</div>` : `
+  <div class="card" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Latest: ${esc(fmtD(last.date))} ${esc(String(last.startHr).padStart(2, "0"))}:00 · ${esc(String(last.depthTo))} ft</h3><span class="pill ${worst(lf)}">${lf.length ? lf.length + " warning" + (lf.length > 1 ? "s" : "") : "No warnings"}</span></div>
+  ${lf.length ? `<div class="list" style="margin-top:8px">${lf.map(x => `<div class="item ${x.lvl}"><div><div class="t">${esc(x.what)}</div><div class="m">${esc(x.hint)}</div></div></div>`).join("")}</div>` : `<p class="small mut">Nothing unusual compared with the last three shifts.</p>`}</div>
+  <div class="grid g4" style="margin-bottom:14px">${spark(recent.map(ropOf), "ROP", "ft/h")}${spark(recent.map(x => x.torqueOn), "Torque on bottom", "kft·lb")}${spark(recent.map(dragOf), "Overpull", "klb")}${spark(recent.map(x => x.spp), "Pump pressure", "psi")}</div>
+  <div class="scroll"><table class="stack"><thead><tr><th>Shift</th><th class="n">Depth (ft)</th><th class="n">ROP</th><th class="n">Torque</th><th class="n">Overpull</th><th class="n">SPP</th><th class="n">Losses</th><th>Warnings</th></tr></thead><tbody>
+  ${rs.slice().reverse().map(r => { const f = flagsFor(r), ro = ropOf(r), d = dragOf(r);
+    return `<tr data-rpt="${esc(r.id)}" style="cursor:pointer"><td>${esc(fmtD(r.date))} ${esc(String(r.startHr).padStart(2, "0"))}:00</td><td class="n">${esc(String(r.depthFrom))}–${esc(String(r.depthTo))}</td><td class="n">${ro != null ? ro.toFixed(1) : ""}</td><td class="n">${esc(r.torqueOn ?? "")}</td><td class="n">${d != null ? Math.round(d) : ""}</td><td class="n">${esc(r.spp ?? "")}</td><td class="n">${esc(r.lossBph ?? "")}</td><td><span class="pill ${worst(f)}">${f.length || "OK"}</span></td></tr>`; }).join("")}</tbody></table></div>`}
+  <p class="small mut">Warnings are starting rules for the pilot (for example torque up ${RULES.torquePct}% on the last three shifts, pump pressure change of ${RULES.sppPct}% at the same flow). They are prompts to look, not predictions.</p>`;
+}
+function rptForm(r) {
+  const isNew = !r, lastR = drillWell ? reportsOf(drillWell).slice(-1)[0] : null;
+  r = r || {id: uid(), date: today(), startHr: lastR ? (lastR.startHr + (lastR.hours || 6)) % 24 : 6, hours: lastR ? lastR.hours || 6 : 6, well: drillWell, rig: lastR ? lastR.rig : site, section: lastR ? lastR.section : "", depthFrom: lastR ? lastR.depthTo : "", mwIn: lastR ? lastR.mwIn : "", mwOut: lastR ? lastR.mwOut : ""};
+  const n = (id, label, v, unit) => `<div class="f"><label for="${id}">${esc(label)}${unit ? ` <span class="small mut">(${esc(unit)})</span>` : ""}</label><input type="number" step="any" inputmode="decimal" id="${id}" value="${esc(v ?? "")}"></div>`;
+  const tx = (id, label, v, ph) => `<div class="f"><label for="${id}">${esc(label)}</label><input type="text" id="${id}" value="${esc(v ?? "")}" placeholder="${esc(ph || "")}"></div>`;
+  open(head(isNew ? "New shift report" : "Shift report " + fmtD(r.date)) + `
+  <div class="grid g2">${tx("d_well", "Well", r.well, "e.g. UTA-64")}${tx("d_rig", "Rig", r.rig)}
+  <div class="f"><label for="d_date">Date</label><input type="date" id="d_date" value="${esc(r.date)}"></div>${n("d_start", "Shift start", r.startHr, "hour, 0–23")}
+  ${n("d_hours", "Shift length", r.hours, "h")}${tx("d_sec", "Hole section", r.section, "e.g. 8-1/2\"")}</div>
+  <h3>Depth and drilling time</h3><div class="grid g2">${n("d_from", "Depth from", r.depthFrom, "ft")}${n("d_to", "Depth to", r.depthTo, "ft")}${n("d_dh", "Drilling hours (on bottom)", r.drillHrs, "h")}<div class="f"><label>ROP</label><div id="d_rop" class="small mut" style="padding:12px 0">Fill depths and drilling hours</div></div></div>
+  <h3>Parameters</h3><div class="grid g2">${n("d_wob", "Weight on bit", r.wob, "klb")}${n("d_rpm", "RPM", r.rpm)}${n("d_flow", "Flow rate", r.flow, "gpm")}${n("d_spp", "Pump pressure", r.spp, "psi")}
+  ${n("d_tqon", "Torque on bottom", r.torqueOn, "kft·lb")}${n("d_tqoff", "Torque off bottom", r.torqueOff, "kft·lb")}${n("d_pu", "Pick-up weight", r.pickUp, "klb")}${n("d_so", "Slack-off weight", r.slackOff, "klb")}${n("d_rot", "Rotating weight", r.rotWt, "klb")}</div>
+  <h3>Mud, losses and gas</h3><div class="grid g2">${n("d_mwi", "Mud weight in", r.mwIn, "ppg")}${n("d_mwo", "Mud weight out", r.mwOut, "ppg")}${n("d_loss", "Losses", r.lossBph, "bbl/h")}${n("d_bg", "Background gas", r.bgGas, "units")}${n("d_mg", "Max gas", r.maxGas, "units")}${tx("d_lith", "Lithology", r.lith, "e.g. 70% shale, 30% sand")}</div>
+  <div class="f"><label for="d_rem">Remarks / operations</label><textarea id="d_rem">${esc(r.remarks || "")}</textarea></div>
+  <div class="row"><button class="btn p" data-act="saveRpt" data-id="${esc(r.id)}">Save report</button>${isNew ? "" : `<button class="btn d" data-act="delRpt" data-id="${esc(r.id)}">Delete</button>`}</div>`);
+  const upd = () => { const a = num(val("d_from")), b = num(val("d_to")), h = num(val("d_dh")); const el = $("#d_rop"); if (el) el.textContent = a != null && b != null && h > 0 && b > a ? `${((b - a) / h).toFixed(1)} ft/h over ${b - a} ft` : "Fill depths and drilling hours"; };
+  ["d_from", "d_to", "d_dh"].forEach(i => { const el = document.getElementById(i); if (el) el.oninput = upd; }); upd();
+}
+function saveRpt(id) {
+  const well = val("d_well"), from = num(val("d_from")), to = num(val("d_to"));
+  if (!well) return toast("Enter the well name");
+  if (from == null || to == null) return toast("Enter depth from and to");
+  if (to < from) return toast("Depth to is less than depth from");
+  const g = i => num(val(i)), r = Object.assign(S.reports[id] || {id}, {well, rig: val("d_rig"), date: val("d_date") || today(), startHr: Math.max(0, Math.min(23, g("d_start") ?? 0)), hours: g("d_hours"), section: val("d_sec"),
+    depthFrom: from, depthTo: to, drillHrs: g("d_dh"), wob: g("d_wob"), rpm: g("d_rpm"), flow: g("d_flow"), spp: g("d_spp"), torqueOn: g("d_tqon"), torqueOff: g("d_tqoff"),
+    pickUp: g("d_pu"), slackOff: g("d_so"), rotWt: g("d_rot"), mwIn: g("d_mwi"), mwOut: g("d_mwo"), lossBph: g("d_loss"), bgGas: g("d_bg"), maxGas: g("d_mg"), lith: val("d_lith"), remarks: val("d_rem"), by: me.name});
+  save("reports", r, S.reports[id] ? "Edited" : "Logged"); drillWell = well; lsSet("drillWell", drillWell);
+  const f = flagsFor(r); close(); toast(f.length ? `Saved · ${f.length} warning${f.length > 1 ? "s" : ""}` : "Saved · no warnings");
+}
+document.addEventListener("change", e => { if (e.target.id === "wellSel") { drillWell = e.target.value; lsSet("drillWell", drillWell); render(); } });
 
 // ---------- departments setup ----------
 // Team leads pick their departments; RigLog suggests the usual equipment for each.
