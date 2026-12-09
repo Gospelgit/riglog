@@ -35,6 +35,15 @@ with sync_playwright() as p:
         if i==3: print("rop live:", A.inner_text("#d_rop"))
         A.click("[data-act=saveRpt]"); A.wait_for_timeout(300); print("saved", i, A.inner_text("#toast"))
     m=A.inner_text("main"); print("\n".join(l for l in m.split("\n") if l.strip())[:900])
+    # hazard log + lookahead
+    def haz(well, field, depth, typ, sev, notes):
+        A.click("[data-act=newHaz]"); A.wait_for_timeout(250); A.fill("#z_well",well); A.fill("#z_field",field); A.fill("#z_depth",str(depth)); A.select_option("#z_type",typ); A.select_option("#z_sev",sev); A.fill("#z_notes",notes); A.click("[data-act=saveHaz]"); A.wait_for_timeout(300)
+    haz("OFF-1","Field A",6850,"Losses","High","40 bbl/h, cured with LCM pill")
+    haz("OFF-1","Field A",7300,"Tight hole","Medium","overpull 60 klb on trip")
+    haz("OFF-9","Field B",6800,"Stuck pipe","High","other field")
+    A.click("[data-act=newRpt]"); A.wait_for_timeout(250); A.fill("#d_field","Field A"); A.fill("#d_date","2026-12-02"); A.fill("#d_start","0"); A.fill("#d_to","6700"); A.fill("#d_dh","5"); A.click("[data-act=saveRpt]"); A.wait_for_timeout(300); print("toast:", A.inner_text("#toast"))
+    m=A.inner_text("main"); i=m.find("Ahead"); print(m[i:i+260].replace("\n"," | "))
+    print("own hazards section:", "Hazards logged on TEST-1" in m)
     A.screenshot(path="/home/claude/riglog/test/out/drilling.png", full_page=True)
     print("synced reports:", sum(1 for r in A.evaluate("window.__SB.records") if r["kind"]=="reports"))
     b.close()
