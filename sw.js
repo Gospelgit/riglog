@@ -1,6 +1,6 @@
 // Caches the app shell and export libraries so RigLog opens and works with no signal.
-const C = "riglog-v24";
-const SHELL = ["./", "index.html", "app.js", "templates.js", "config.js", "manifest.json", "icon.svg",
+const C = "riglog-v25";
+const SHELL = ["./", "index.html", "app.js", "templates.js", "config.js", "privacy.html", "manifest.json", "icon.svg",
   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js",
