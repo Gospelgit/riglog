@@ -25,7 +25,7 @@ with sync_playwright() as p:
     STORE.clear(); STORE.update(A.evaluate("window.__SB")); code=STORE["companies"][0]["join_code"]
     B=page(b); B.goto(U); B.wait_for_timeout(600)
     B.fill("#auEmail","cem@x.ng"); B.fill("#auPw","longpassword2"); B.click("[data-act=auMode]"); B.click("[data-act=auSignup]"); B.wait_for_timeout(300)
-    B.fill("#coCode",code); B.fill("#coMe","Ada"); B.click("[data-act=coJoin]"); B.wait_for_timeout(600); B.evaluate("document.querySelector('[data-act=coJoinContractor]')?.click()"); B.wait_for_timeout(1000)
+    B.fill("#coCode",code); B.fill("#coMe","Ada"); B.click("[data-act=coJoin]"); B.wait_for_timeout(600); B.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); B.wait_for_timeout(700); B.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); B.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); B.wait_for_timeout(600); B.wait_for_timeout(1000)
     print("member gate:", B.inner_text("main")[:28].replace("\n"," "), "| existing team offered:", B.locator("[data-act=pickTeam]").count())
     B.fill("#ntName","Cementing"); B.click("[data-act=newTeam]"); B.wait_for_timeout(500); B.evaluate("""document.querySelectorAll('#panel .card').forEach(c=>{const d=c.querySelector('input[name=sdept]'); if(d&&d.checked) c.querySelectorAll('input[name=seq]').forEach(i=>{if(!i.parentElement.textContent.includes('already')) i.checked=true})})"""); B.click("[data-act=setupDepts]"); B.wait_for_timeout(700)
     print("cementing tabs:", tabs(B))
