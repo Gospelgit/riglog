@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (company branding)";
+const APP_VERSION = "9 Dec 2026 (sign-in fix)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -321,17 +321,30 @@ async function loadTeamCode() {
 const needsAccount = () => sb && (!acct || !acct.companyId);
 const FREE_MAIL = ["gmail.com","googlemail.com","yahoo.com","yahoo.co.uk","ymail.com","rocketmail.com","outlook.com","hotmail.com","hotmail.co.uk","live.com","msn.com","icloud.com","me.com","mac.com","aol.com","proton.me","protonmail.com","gmx.com","gmx.net","mail.com","zoho.com","zohomail.com","yandex.com","yandex.ru","tutanota.com","hey.com","fastmail.com","qq.com","163.com"];
 const freeEmail = e => !e || !e.includes("@") || FREE_MAIL.includes(e.split("@")[1].toLowerCase());
+const authDraft = {email: "", pw: ""};
+// Plain-English versions of the sign-in errors people actually hit.
+const authErr = m => /invalid login/i.test(m) ? "Wrong email or password. Check them and try again." : /already registered|already exists/i.test(m) ? "That email already has an account. Tap Sign in below." :
+  /not confirmed/i.test(m) ? "Your email isn't confirmed yet. Tap the link in the email we sent, then sign in." : /rate limit|too many/i.test(m) ? "Too many tries. Wait a minute and try again." :
+  /valid email|invalid email|email address .* invalid/i.test(m) ? "That email doesn't look right." : m;
+// Stop waiting after 25 seconds so a weak signal never looks like a dead button.
+const withTimeout = pr => Promise.race([pr, new Promise((_, rj) => setTimeout(() => rj(new Error("timeout")), 25000))]);
 async function authAction(kind) {
-  const email = val("auEmail"), pw = val("auPw"), msg = $(kind === "create" ? "#auMsg2" : "#auMsg");
-  const say = m => { if (msg) msg.textContent = m; };
+  const email = val("auEmail").toLowerCase(), pw = (document.getElementById("auPw") || {}).value || "", msg = $(kind === "create" ? "#auMsg2" : kind === "join" ? "#auMsg1" : "#auMsg");
+  const say = (m, ok) => { if (msg) { msg.textContent = m; msg.className = "aumsg on" + (ok ? " ok" : m.endsWith("…") ? " wait" : ""); msg.scrollIntoView({block: "nearest"}); } };
+  const btns = [...document.querySelectorAll("#view [data-act^=au], #view [data-act^=co]")]; const busy = b => btns.forEach(x => x.disabled = b);
+  if (!sb) return say("The sign-in service didn't load. Check your signal, then close and reopen RigLog.");
+  if ((kind === "signin" || kind === "signup") && !email) return say("Enter your email.");
+  if ((kind === "signin" || kind === "signup") && !pw) return say("Enter your password.");
   if (!online()) return say("You need signal to sign in the first time. After that RigLog works offline.");
+  busy(true); say(kind === "signin" ? "Signing in…" : kind === "signup" ? "Creating your account…" : "Working…");
   try {
     if (kind === "signin") {
-      const {error} = await sb.auth.signInWithPassword({email, password: pw}); if (error) return say(error.message);
+      const {error} = await withTimeout(sb.auth.signInWithPassword({email, password: pw})); if (error) return say(authErr(error.message));
     } else if (kind === "signup") {
       if (pw.length < 8) return say("Use a password of at least 8 characters.");
-      const {data, error} = await sb.auth.signUp({email, password: pw, options: {emailRedirectTo: location.origin + location.pathname}});
-      if (error) return say(error.message);
+      const {data, error} = await withTimeout(sb.auth.signUp({email, password: pw, options: {emailRedirectTo: location.origin + location.pathname}}));
+      if (error) return say(authErr(error.message));
+      if (data && data.user && Array.isArray(data.user.identities) && !data.user.identities.length) return say("That email already has an account. Tap Sign in below.");
       if (!data.session) return say("Check your email and tap the confirmation link, then sign in here.");
     } else if (kind === "create" || kind === "join") {
       const name = val(kind === "create" ? "coMe2" : "coMe"); if (!name) return say("Enter your name. It goes on your sign-offs.");
@@ -344,31 +357,40 @@ async function authAction(kind) {
       if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
     } else if (kind === "reset") {
       if (!email) return say("Enter your email first.");
-      const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname}); return say(error ? error.message : "Password reset email sent.");
+      const {error} = await withTimeout(sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname})); return say(error ? authErr(error.message) : "Password reset email sent. Check your inbox.", !error);
     }
-    await refreshAccount(); render(); flush(); pull();
-  } catch (e) { say("Could not reach the server. Check your signal and try again."); }
+    await withTimeout(refreshAccount()); authDraft.email = authDraft.pw = ""; authMode = "signin"; render(); flush(); pull();
+  } catch (e) { say(e && e.message === "timeout" ? "No answer from the server. Your signal may be weak. Try again." : "Could not reach the server. Check your signal and try again."); }
+  finally { busy(false); }
 }
 async function signOut() {
   if (outbox.length && !confirm(outbox.length + " changes have not been sent yet and will stay on this device. Sign out anyway?")) return;
   try { await sb.auth.signOut(); } catch {}
-  acct = null; lsSet("acct", null); render();
+  acct = null; lsSet("acct", null); authMode = "signin"; render();
 }
+let authMode = "signin";
 function vAccount() {
-  if (!acct || !acct.userId) return `<h2>Sign in to RigLog</h2><div class="card" style="max-width:460px">
-    <p class="small mut">Your company's records are private to your company. Sign in once with signal; after that RigLog works offline and sends changes when signal returns.</p>
-    <div class="f"><label for="auEmail">Email</label><input type="text" id="auEmail" autocomplete="email" inputmode="email"></div>
-    <div class="f"><label for="auPw">Password</label><input type="password" id="auPw" autocomplete="current-password" style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);min-height:44px"></div>
-    <div class="row"><button class="btn p" data-act="auSignin">Sign in</button><button class="btn" data-act="auSignup">Create account</button><button class="btn s" data-act="auReset">Forgot password</button></div>
-    <p class="small" id="auMsg" role="status" style="margin-top:10px"></p><p class="small mut">By creating an account you agree to the <a href="privacy.html" target="_blank" rel="noopener">privacy policy</a>.</p></div>`;
+  if (!acct || !acct.userId) { const up = authMode === "signup";
+    return `<div class="auth"><div class="authbrand"><span class="dia"></span>RigLog</div>
+    <h2>${up ? "Create your account" : "Sign in"}</h2>
+    <p class="mut">Works offline. Sign in once with signal; your changes send when signal returns. Only your company sees its records.</p>
+    <div class="card">
+    <div class="f"><label for="auEmail">${up ? "Your work email" : "Email"}</label><input type="email" id="auEmail" autocomplete="email" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(authDraft.email)}"></div>
+    <div class="f"><label for="auPw">${up ? "Choose a password (8 or more characters)" : "Password"}</label><input type="password" id="auPw" autocomplete="${up ? "new-password" : "current-password"}" value="${esc(authDraft.pw)}" style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);min-height:44px">
+      <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="auShow"> Show password</label></div>
+    <button class="btn p wide" data-act="${up ? "auSignup" : "auSignin"}">${up ? "Create account" : "Sign in"}</button>
+    <div class="aumsg" id="auMsg" role="status" aria-live="polite"></div>
+    ${up ? "" : `<button class="linkbtn" data-act="auReset">Forgot password?</button>`}</div>
+    <div class="authswitch">${up ? `Already have an account? <button class="linkbtn" data-act="auMode">Sign in</button>` : `New to RigLog? <button class="btn wide" data-act="auMode">Create an account</button>`}</div>
+    ${up ? `<p class="small mut">To set up a new company, use your company email. You can join a company with any email. By creating an account you agree to the <a href="privacy.html" target="_blank" rel="noopener">privacy policy</a>.</p>` : ""}</div>`; }
   return `<h2>Set up your company</h2><p class="small mut">Signed in as ${esc(acct.email)} · <a href="#" data-act="signOut">Sign out</a></p><div class="grid g2">
     <div class="card"><h3 style="margin-top:0">Join your company</h3><p class="small mut">Ask your supervisor for the 8-character join code.</p>
     <div class="f"><label for="coCode">Join code</label><input type="text" id="coCode" autocapitalize="characters"></div>
-    <div class="f"><label for="coMe">Your name (used for sign-offs)</label><input type="text" id="coMe"></div><button class="btn p" data-act="coJoin">Join</button></div>
+    <div class="f"><label for="coMe">Your name (used for sign-offs)</label><input type="text" id="coMe"></div><button class="btn p" data-act="coJoin">Join</button><div class="aumsg" id="auMsg1" role="status" aria-live="polite"></div></div>
     <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company, using a company email (not Gmail or Yahoo). You become its owner.</p>
     <div class="f"><label for="coName">Company name</label><input type="text" id="coName"></div>
     <div class="f"><label for="coMe2">Your name (used for sign-offs)</label><input type="text" id="coMe2"></div><button class="btn p" data-act="coCreate">Create company</button>
-    <p class="small" id="auMsg2" role="status" style="margin-top:10px;color:var(--red,#b42318)"></p></div></div>
+    <div class="aumsg" id="auMsg2" role="status" aria-live="polite"></div></div></div>
     <p class="small" id="auMsg" role="status" style="margin-top:10px;color:var(--red,#b42318)"></p>`;
 }
 async function vTeamLoad() {
@@ -718,6 +740,9 @@ function readPTW(p) {
 
 // ---------- actions ----------
 document.addEventListener("change", e => { if (e.target.id === "siteSel") { siteFilter = e.target.value; lsSet("siteFilter", siteFilter); return render(); } if (e.target.id === "deptSel") { deptFilter = e.target.value; lsSet("deptFilter", deptFilter); render(); } });
+document.addEventListener("input", e => { if (e.target.id === "auEmail") authDraft.email = e.target.value; if (e.target.id === "auPw") authDraft.pw = e.target.value; });
+document.addEventListener("change", e => { if (e.target.id === "auShow") { const p = $("#auPw"); if (p) p.type = e.target.checked ? "text" : "password"; } });
+document.addEventListener("keydown", e => { if (e.key === "Enter" && (e.target.id === "auEmail" || e.target.id === "auPw")) { e.preventDefault(); authAction(authMode === "signup" ? "signup" : "signin"); } });
 document.addEventListener("input", e => { if (e.target.id === "q") { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
 document.addEventListener("click", async e => {
   const t = e.target.closest("[data-mview],[data-inbox],[data-arch],[data-site],[data-haz],[data-rpt],[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
@@ -814,6 +839,7 @@ document.addEventListener("click", async e => {
       if (sb && acct && acct.companyId && online()) { sb.from("members").update({name: me.name}).eq("company_id", acct.companyId).eq("user_id", acct.userId).then(() => {}); acct.name = me.name; lsSet("acct", acct); }
       toast("Saved"); return render();
     case "auSignin": return authAction("signin");
+    case "auMode": authDraft.email = val("auEmail"); authDraft.pw = (document.getElementById("auPw") || {}).value || ""; authMode = authMode === "signup" ? "signin" : "signup"; render(); { const m = $("#auMsg"); if (m) m.className = "aumsg"; } return;
     case "auSignup": return authAction("signup");
     case "auReset": return authAction("reset");
     case "coJoin": return authAction("join");
@@ -1376,7 +1402,10 @@ function loadDemo() {
   go(); connect();
   if (!window.claude && "serviceWorker" in navigator && location.protocol === "https:") {
     const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (!hadSW || reloaded) return;
+      const typing = needsAccount() || $("#sheet").classList.contains("on") || ["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement || {}).tagName);
+      if (typing) return toast("A new version of RigLog is ready. It loads next time you open the app.");
+      reloaded = true; location.reload(); });
     navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => r.update()).catch(() => {});
   }
 })();

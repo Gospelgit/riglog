@@ -62,7 +62,7 @@
       async getSession() { return {data: {session}}; },
       onAuthStateChange(cb) { subs.push(cb); },
       async signUp({email, password}) { if (offline()) throw new TypeError("Failed to fetch"); if (store.users[email]) return err("User already registered"); store.users[email] = {id: crypto.randomUUID(), pw: password}; session = {user: {id: store.users[email].id, email}}; localStorage.setItem("mock-session", JSON.stringify(session)); return {data: {session}, error: null}; },
-      async signInWithPassword({email, password}) { if (offline()) throw new TypeError("Failed to fetch"); const u = store.users[email]; if (!u || u.pw !== password) return err("Invalid login credentials"); session = {user: {id: u.id, email}}; localStorage.setItem("mock-session", JSON.stringify(session)); return {data: {session}, error: null}; },
+      async signInWithPassword({email, password}) { if (window.__hang) await new Promise(() => {}); if (offline()) throw new TypeError("Failed to fetch"); const u = store.users[email]; if (!u || u.pw !== password) return err("Invalid login credentials"); session = {user: {id: u.id, email}}; localStorage.setItem("mock-session", JSON.stringify(session)); return {data: {session}, error: null}; },
       async signOut() { session = null; localStorage.removeItem("mock-session"); subs.forEach(cb => cb("SIGNED_OUT", null)); return {error: null}; },
       async resetPasswordForEmail() { return {error: null}; }
     },

@@ -20,7 +20,7 @@ with sync_playwright() as p:
     A.on("pageerror",lambda e: errs.append(str(e))); A.route("**/*",route)
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
     A.goto(U); A.wait_for_timeout(600)
-    A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
+    A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auMode]"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
     A.fill("#coName","Obi"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(500); pick(A)
     A.goto(U+"#equipment"); A.wait_for_timeout(300); A.click("[data-act=newEq]"); A.wait_for_timeout(300)
     A.fill("#e_tag","MP-01"); A.fill("#e_name","Mud Pump 1"); A.select_option("#e_type","Mud Pump"); A.fill("#e_hours","1500"); A.fill("#e_ohh","200")

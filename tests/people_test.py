@@ -20,7 +20,7 @@ with sync_playwright() as p:
     A.on("pageerror",lambda e: errs.append(str(e))); A.route("**/*",route)
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
     A.goto(U); A.wait_for_timeout(600)
-    A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
+    A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auMode]"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
     A.fill("#coName","Obi Drilling"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(500); pick(A)
     A.click("[data-act=demo]"); A.wait_for_timeout(800)
     # add two fake members directly to the shared store

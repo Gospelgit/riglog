@@ -12,7 +12,7 @@ U="http://localhost:8775/index.html"
 with sync_playwright() as p:
     b=p.chromium.launch(); A=b.new_context(viewport={"width":420,"height":900}).new_page(); A.on("pageerror",lambda e: errs.append(str(e))); A.route("**/*",route)
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
-    A.goto(U); A.wait_for_timeout(500); A.fill("#auEmail","lead@svc.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
+    A.goto(U); A.wait_for_timeout(500); A.fill("#auEmail","lead@svc.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auMode]"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
     A.fill("#coName","Delta Services"); A.fill("#coMe2","Lead"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(800)
     A.fill("#ntName","Mechanical Maintenance"); A.click("[data-act=newTeam]"); A.wait_for_timeout(600)
     print("setup without sites has no site box:", A.locator("#setupSite").count()==0); A.click("#panel [data-act=close]")

@@ -15,7 +15,7 @@ def page(b):
 tabs=lambda pg: [a.inner_text() for a in pg.locator("#tabs a").all() if a.is_visible()]
 with sync_playwright() as p:
     b=p.chromium.launch(); A=page(b); A.goto(U); A.wait_for_timeout(600)
-    A.fill("#auEmail","owner@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
+    A.fill("#auEmail","owner@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auMode]"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
     A.fill("#coName","Obi"); A.fill("#coMe2","Caleb"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(800)
     print("owner gate:", A.inner_text("main")[:28].replace("\n"," "), "| tabs hidden:", not A.is_visible("#tabs"))
     A.fill("#ntName","Drilling"); A.click("[data-act=newTeam]"); A.wait_for_timeout(500)
@@ -24,7 +24,7 @@ with sync_playwright() as p:
     print("owner tabs:", tabs(A))
     STORE.clear(); STORE.update(A.evaluate("window.__SB")); code=STORE["companies"][0]["join_code"]
     B=page(b); B.goto(U); B.wait_for_timeout(600)
-    B.fill("#auEmail","cem@x.ng"); B.fill("#auPw","longpassword2"); B.click("[data-act=auSignup]"); B.wait_for_timeout(300)
+    B.fill("#auEmail","cem@x.ng"); B.fill("#auPw","longpassword2"); B.click("[data-act=auMode]"); B.click("[data-act=auSignup]"); B.wait_for_timeout(300)
     B.fill("#coCode",code); B.fill("#coMe","Ada"); B.click("[data-act=coJoin]"); B.wait_for_timeout(1000)
     print("member gate:", B.inner_text("main")[:28].replace("\n"," "), "| existing team offered:", B.locator("[data-act=pickTeam]").count())
     B.fill("#ntName","Cementing"); B.click("[data-act=newTeam]"); B.wait_for_timeout(500); B.evaluate("""document.querySelectorAll('#panel .card').forEach(c=>{const d=c.querySelector('input[name=sdept]'); if(d&&d.checked) c.querySelectorAll('input[name=seq]').forEach(i=>{if(!i.parentElement.textContent.includes('already')) i.checked=true})})"""); B.click("[data-act=setupDepts]"); B.wait_for_timeout(700)

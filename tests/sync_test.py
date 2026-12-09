@@ -38,7 +38,7 @@ with sync_playwright() as p:
     ca,A=newpage(b); A.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); A.goto(U); A.wait_for_timeout(800)
     assert "Sign in to RigLog" in main(A), main(A)[:200]
     assert not A.is_visible("#tabs")
-    A.fill("#auEmail","caleb@co.ng"); A.fill("#auPw","short"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300); print("short pw:", A.inner_text("#auMsg"))
+    A.fill("#auEmail","caleb@co.ng"); A.fill("#auPw","short"); A.click("[data-act=auMode]"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300); print("short pw:", A.inner_text("#auMsg"))
     A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(500)
     assert "Set up your company" in main(A)
     A.fill("#coName","Obi Drilling Services"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(300); pick(A); print("no name:", A.inner_text("#auMsg2"))
@@ -51,7 +51,7 @@ with sync_playwright() as p:
     pullstore(A)
     # --- Device B: technician joins with code, sees data
     cb,B=newpage(b); B.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); B.goto(U); B.wait_for_timeout(600)
-    B.fill("#auEmail","tech@co.ng"); B.fill("#auPw","longpassword2"); B.click("[data-act=auSignup]"); B.wait_for_timeout(400)
+    B.fill("#auEmail","tech@co.ng"); B.fill("#auPw","longpassword2"); B.click("[data-act=auMode]"); B.click("[data-act=auSignup]"); B.wait_for_timeout(400)
     B.fill("#coCode","WRONG123"); B.fill("#coMe","Emeka"); B.click("[data-act=coJoin]"); B.wait_for_timeout(300); print("bad code:", B.inner_text("#auMsg"))
     B.fill("#coCode",code.lower()); B.click("[data-act=coJoin]"); B.wait_for_timeout(1200)
     tcode=B.evaluate("window.__SB.team_codes[0].code"); B.click("[data-act=pickTeam]"); B.fill("#tmCode",tcode); B.click("[data-act=joinTeamCode]"); B.wait_for_timeout(800)
@@ -78,7 +78,7 @@ with sync_playwright() as p:
     print("B equipment after A cleared sample:", B.locator("tr[data-eq]").count())
     # isolation: another company cannot see
     cc,C=newpage(b); C.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); C.goto(U); C.wait_for_timeout(600)
-    C.fill("#auEmail","other@x.ng"); C.fill("#auPw","longpassword3"); C.click("[data-act=auSignup]"); C.wait_for_timeout(300)
+    C.fill("#auEmail","other@x.ng"); C.fill("#auPw","longpassword3"); C.click("[data-act=auMode]"); C.click("[data-act=auSignup]"); C.wait_for_timeout(300)
     C.fill("#coName","Other Co"); C.fill("#coMe2","Ola"); C.click("[data-act=coCreate]"); C.wait_for_timeout(900); C.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); C.wait_for_timeout(800); pick(C)
     print("C (other company) sees:", C.inner_text("main")[:40].replace("\n"," "))
     # sign out

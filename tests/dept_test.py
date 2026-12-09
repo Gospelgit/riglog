@@ -23,7 +23,7 @@ with sync_playwright() as p:
     A.on("pageerror",lambda e: errs.append(str(e))); A.on("console",lambda m: m.type=="error" and errs.append(m.text)); A.route("**/*",route)
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
     A.goto(U); A.wait_for_timeout(700)
-    A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(400)
+    A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auMode]"); A.click("[data-act=auSignup]"); A.wait_for_timeout(400)
     A.fill("#coName","Obi Drilling"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(700); pick(A)
     print("welcome:", "Set up departments" in A.inner_text("main"))
     A.click("text=Set up departments and equipment"); A.wait_for_timeout(400)

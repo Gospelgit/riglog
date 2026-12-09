@@ -15,7 +15,7 @@ def page(b):
 def pull(pg): STORE.clear(); STORE.update(pg.evaluate("window.__SB"))
 def push(pg): pg.evaluate("s=>{const t=window.__SB;Object.keys(t).forEach(k=>delete t[k]);Object.assign(t,s)}", STORE)
 def signup(pg, email):
-    pg.goto(U); pg.wait_for_timeout(500); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(300)
+    pg.goto(U); pg.wait_for_timeout(500); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auMode]"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(300)
 h=lambda pg: pg.inner_text("main")[:30].replace("\n"," ")
 with sync_playwright() as p:
     b=p.chromium.launch()
