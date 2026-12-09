@@ -133,5 +133,55 @@ window.RIGLOG_TEMPLATES = {
     ["Daily","","Load sharing","Check generator load sharing and power limit.","Balanced; within limits."],
     ["Weekly","","Cabinets","Inspect filters, cable terminations and cooling fans.","Clean and secure."],
     ["Periodic","","Thermal scan and protection test","Thermal imaging and protection relay testing.","No hot spots; relays trip correctly."]
+  ]  ,
+  "Cementing Unit": [
+    ["Daily","","Engines and transmission","Check oil, coolant, fuel and transmission levels; leaks.","Levels within OEM range; no leak."],
+    ["Daily","","Triplex pumps","Inspect power end oil, fluid end packing, valves and seats.","No abnormal leak or wear."],
+    ["Daily","","Mixing system","Check recirculating mixer, densometer, jets and hopper.","Clean, no blockage; densometer reading checked."],
+    ["Daily","","Pressure and relief","Check pressure gauges, kick-out and relief valve settings.","Set below line rating; working."],
+    ["Weekly","","Densometer calibration check","Verify densometer with fresh water (8.33 ppg).","Within tolerance."],
+    ["Weekly","","Displacement tanks","Inspect tanks, valves and level markers.","Clean; markings readable."],
+    ["Hours","250","250 h service","Engine and pump oil and filter service per OEM.","Service completed."],
+    ["Periodic","","Pressure test","Pressure test unit manifold and discharge lines.","Test passed and recorded."]
+  ],
+  "Bulk Cement System": [
+    ["Daily","","Silos and pods","Check vents, pressure relief valves, hatches and seals.","Relief valves free; hatches sealed."],
+    ["Daily","","Air supply","Check air compressor, dryer and supply pressure.","Dry air at required pressure."],
+    ["Weekly","","Transfer lines","Inspect hoses, couplings and valves for wear and leaks.","No wear through; couplings secure."],
+    ["Periodic","","Pressure vessel inspection","Statutory inspection of pressure vessels.","Certificate current."]
+  ],
+  "Batch Mixer": [
+    ["Daily","","Agitators and paddles","Check agitator drive, gearbox oil and shaft seals.","No leak or abnormal noise."],
+    ["Daily","","Tub and valves","Inspect tub, valves and level indicators; wash out after job.","Clean; valves operate."],
+    ["Weekly","","Centrifugal pumps","Inspect pump packing, impeller and suction lines.","No leak; flow normal."]
+  ],
+  "Cementing Head and Plugs": [
+    ["Daily","","Before each job","Inspect cementing head, plug container, pins and indicator flag.","Pins and flag work; correct plugs loaded."],
+    ["Daily","","Seals and threads","Inspect seals, O-rings and connections.","No damage; correct thread type."],
+    ["Periodic","","Pressure test and certification","Pressure test to rated working pressure.","Certificate current."]
+  ],
+  "High-Pressure Treating Iron": [
+    ["Daily","","Before rig-up","Inspect pipe, chiksans, unions and plug valves for damage and wash.","No visible damage; ID tags present."],
+    ["Daily","","Restraints","Check whip checks and restraints on every connection.","All connections restrained."],
+    ["Periodic","","Wall thickness and pressure test","UT wall thickness and pressure test per programme.","Within limits; certified."]
+  ],
+  "Gas Detector": [
+    ["Daily","","Bump test","Bump test portable and fixed detectors before use.","Alarm responds to test gas."],
+    ["Weekly","","Fixed detector heads","Inspect heads, cables and alarm beacons.","Clean and working."],
+    ["Periodic","","Calibration","Calibrate with certified gas per maker.","Calibration certificate current."]
   ]
 };
+
+// Departments and the equipment types suggested for each when a team sets up.
+window.RIGLOG_DEPTS = {
+  "Drilling": ["Top Drive", "Drawworks", "Hoisting Equipment", "Drill Line", "Mud Pump", "BOP and Well Control", "Drill String", "Mud Motor", "MWD Tool"],
+  "Mud and Solids Control": ["Shale Shaker", "Solids Control and Degasser", "Mud Tanks and Trip Tank"],
+  "Cementing": ["Cementing Unit", "Bulk Cement System", "Batch Mixer", "Cementing Head and Plugs", "High-Pressure Treating Iron"],
+  "Mechanical Maintenance": ["Diesel Engine", "Air Compressor", "Crane"],
+  "Electrical": ["Generator", "Power System (SCR/VFD)"],
+  "HSE": ["Fire Extinguishers", "Gas Detector"]
+};
+window.RIGLOG_PREFIX = {"Top Drive": "TD", "Drawworks": "DW", "Hoisting Equipment": "HE", "Drill Line": "DL", "Mud Pump": "MP", "BOP and Well Control": "BOP",
+  "Drill String": "DS", "Mud Motor": "MM", "MWD Tool": "MWD", "Shale Shaker": "SS", "Solids Control and Degasser": "SC", "Mud Tanks and Trip Tank": "MT",
+  "Cementing Unit": "CU", "Bulk Cement System": "BC", "Batch Mixer": "BM", "Cementing Head and Plugs": "CH", "High-Pressure Treating Iron": "HPI",
+  "Diesel Engine": "DE", "Air Compressor": "AC", "Crane": "CR", "Generator": "GEN", "Power System (SCR/VFD)": "PWR", "Fire Extinguishers": "FE", "Gas Detector": "GD"};

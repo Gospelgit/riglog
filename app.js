@@ -13,12 +13,18 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates"];
+const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem("riglog:" + k, JSON.stringify(v)); } catch {} };
 let me = lsGet("me", {name: "", role: "Technician"});
 let site = lsGet("site", "");
+let deptFilter = lsGet("deptFilter", "all");   // "all" or a department id
+const depts = () => Object.values(S.departments || {}).sort((a, b) => a.name.localeCompare(b.name));
+const deptName = id => (S.departments[id] || {}).name || "";
+const inDept = e => deptFilter === "all" || (e && e.dept === deptFilter);
+const eqInDept = id => inDept(S.equipment[id]);
+const deptPicker = () => depts().length ? `<select id="deptSel" aria-label="Department" style="max-width:220px"><option value="all">All departments</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === deptFilter ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>` : "";
 const ROLES = ["Technician", "Supervisor", "Rig Manager", "HSE Officer", "Company Man"];
 const CODES = [["S","Satisfactory"],["M","Monitor"],["D","Defect"],["CA","Corrective action"],["OOS","Out of service"],["NA","N/A"]];
 const EQ_STATUS = ["In service", "Standby", "Under maintenance", "Out of service", "Decommissioned"];
@@ -288,15 +294,15 @@ function render() {
 const planRow = p => { const d = due(p); return `<div class="item ${d.st}" data-plan="${esc(p.id)}"><div><div class="t">${esc(p.title)}</div><div class="m">${esc(eqName(p.equipmentId))}${p.ptwRequired ? " · PTW" : ""}</div></div><div class="end"><span class="pill ${pillOf(d.st)}">${esc(d.label)}</span>${d.next ? `<div class="m">next ${esc(d.next)}</div>` : ""}</div></div>`; };
 
 function vDash() {
-  const ps = list("plans").map(p => [p, due(p)]);
+  const ps = list("plans").filter(p => eqInDept(p.equipmentId)).map(p => [p, due(p)]);
   const n = s => ps.filter(x => x[1].st === s).length;
-  const oos = list("equipment").filter(e => e.status === "Out of service").length;
+  const oos = list("equipment").filter(inDept).filter(e => e.status === "Out of service").length;
   const openWO = list("workorders").filter(w => !["Verified", "Closed"].includes(w.status)).length;
   const activePTW = list("ptws").filter(p => ["Approved", "Active"].includes(p.status)).length;
   const urgent = ps.filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].sort - b[1].sort).slice(0, 12);
   const toSign = list("records").filter(r => r.status !== "Verified").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-  if (!list("equipment").length) return `<h2>Welcome to RigLog</h2><div class="card"><p>Start by adding your equipment. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><a class="btn p" href="#equipment">Add equipment</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
-  return `<h2>${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>
+  if (!list("equipment").length) return `<h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
+  return `<div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
   <div class="grid g4" style="margin-bottom:18px"><a class="stat r" href="#schedule"><b>${n("r")}</b><span>Overdue</span></a><a class="stat a" href="#schedule"><b>${n("a")}</b><span>Due soon</span></a>
   <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
   <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
@@ -305,22 +311,22 @@ function vDash() {
 }
 function vSched() {
   const f = vSched.f || "all";
-  let ps = list("plans").map(p => [p, due(p)]).sort((a, b) => a[1].sort - b[1].sort);
+  let ps = list("plans").filter(p => eqInDept(p.equipmentId)).map(p => [p, due(p)]).sort((a, b) => a[1].sort - b[1].sort);
   if (f !== "all") ps = ps.filter(x => x[1].st === f);
   if (query) ps = ps.filter(x => (x[0].title + " " + eqName(x[0].equipmentId)).toLowerCase().includes(query.toLowerCase()));
   return `<h2>Maintenance schedule</h2><div class="row" style="margin-bottom:12px"><div class="seg">${[["all","All"],["r","Overdue"],["a","Due soon"],["g","OK"],["n","Not set"]].map(([k, l]) => `<button data-sf="${k}" class="${f === k ? "on" : ""}">${l}</button>`).join("")}</div>
-  <input type="search" id="q" placeholder="Search task or equipment" value="${esc(query)}" style="max-width:300px"></div>
+  ${deptPicker()}<input type="search" id="q" placeholder="Search task or equipment" value="${esc(query)}" style="max-width:300px"></div>
   <div class="list">${ps.map(x => planRow(x[0])).join("") || `<div class="empty">No tasks here.</div>`}</div>
   <p class="small mut">Due soon = within 20% of the interval (up to 7 days) or within 10% of the hours (at least 25 h). Daily checks turn amber on the day they are due.</p>`;
 }
 function vEquip() {
-  let es = list("equipment").sort((a, b) => a.tag.localeCompare(b.tag, undefined, {numeric: true}));
+  let es = list("equipment").filter(inDept).sort((a, b) => a.tag.localeCompare(b.tag, undefined, {numeric: true}));
   if (query) es = es.filter(e => (e.tag + e.name + e.type).toLowerCase().includes(query.toLowerCase()));
   const stc = s => s === "In service" ? "g" : s === "Out of service" ? "r" : s === "Under maintenance" ? "a" : "n";
-  return `<h2>Equipment</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newEq">Add equipment</button><input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:260px"></div>
-  ${es.length ? `<div class="scroll"><table class="stack"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Status</th><th class="n">Hours</th><th>Next due</th></tr></thead><tbody>
+  return `<h2>Equipment</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newEq">Add equipment</button><button class="btn" data-act="setup">Add suggested equipment</button>${deptPicker()}<input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:260px"></div>
+  ${es.length ? `<div class="scroll"><table class="stack"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Department</th><th>Status</th><th class="n">Hours</th><th>Next due</th></tr></thead><tbody>
   ${es.map(e => { const ps = list("plans").filter(p => p.equipmentId === e.id).map(due).sort((a, b) => a.sort - b.sort)[0];
-    return `<tr data-eq="${esc(e.id)}" style="cursor:pointer"><td><b>${esc(e.tag)}</b></td><td>${esc(e.name)}${e.demo ? ' <span class="pill n">sample</span>' : ""}</td><td>${esc(e.type)}</td><td><span class="pill ${stc(e.status)}">${esc(e.status)}</span></td><td class="n">${esc((e.hours || 0).toLocaleString())}</td><td>${ps ? `<span class="pill ${pillOf(ps.st)}">${esc(ps.label)}</span>` : ""}</td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty">No equipment yet.</div>`}`;
+    return `<tr data-eq="${esc(e.id)}" style="cursor:pointer"><td><b>${esc(e.tag)}</b></td><td>${esc(e.name)}${e.demo ? ' <span class="pill n">sample</span>' : ""}</td><td>${esc(e.type)}</td><td>${esc(deptName(e.dept))}</td><td><span class="pill ${stc(e.status)}">${esc(e.status)}</span></td><td class="n">${esc((e.hours || 0).toLocaleString())}</td><td>${ps ? `<span class="pill ${pillOf(ps.st)}">${esc(ps.label)}</span>` : ""}</td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty">No equipment yet.</div>`}`;
 }
 function vWork() {
   let ws = list("workorders").sort((a, b) => (b.no || "").localeCompare(a.no || ""));
@@ -347,6 +353,8 @@ function vMore() {
   <div class="card"><h3 style="margin-top:0">You</h3><div class="f"><label for="meName">Your name (used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}"></div>
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   <div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div><button class="btn p" data-act="saveMe">Save</button></div>
+  <div class="card"><h3 style="margin-top:0">Departments</h3><p class="small mut">${depts().length ? depts().map(d => `${esc(d.name)} (${list("equipment").filter(x => x.dept === d.id).length})`).join(" · ") : "No departments yet."}</p>
+  <button class="btn" data-act="setup">Manage departments and equipment</button></div>
   <div class="card"><h3 style="margin-top:0">Export</h3><p class="small mut">Everything as one Excel workbook (equipment, schedule, work orders, permits, inspection records).</p><div class="row"><button class="btn" data-act="xlsx">Excel workbook</button><button class="btn" data-act="backup">Backup (JSON)</button><button class="btn" data-act="restore">Restore backup</button></div></div>
   <div class="card"><h3 style="margin-top:0">Checklist library</h3><p class="small mut">${templateNames().length} equipment types available. Import your own library as CSV with columns: equipment, frequency (Daily / Weekly / Hours/Periodic), interval, activity, requirement, acceptance.</p>
   <div class="row"><button class="btn" data-act="importLib">Import CSV library</button>${tpl.length ? `<span class="small mut">${tpl.length} imported</span>` : ""}</div></div>
@@ -395,7 +403,8 @@ function eqForm(e) {
   <div class="f"><label for="e_make">Manufacturer / model</label><input type="text" id="e_make" value="${esc(e.make)}"></div>
   <div class="f"><label for="e_serial">Serial no.</label><input type="text" id="e_serial" value="${esc(e.serial)}"></div>
   <div class="f"><label for="e_cert">Certification due</label><input type="date" id="e_cert" value="${esc(e.certDue)}"></div>
-  <div class="f"><label for="e_loc">Location</label><input type="text" id="e_loc" value="${esc(e.location)}"></div></div>
+  <div class="f"><label for="e_loc">Location</label><input type="text" id="e_loc" value="${esc(e.location)}"></div>
+  <div class="f"><label for="e_dept">Department</label><select id="e_dept"><option value="">None</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === (e.dept || (isNew && deptFilter !== "all" ? deptFilter : "")) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
   <div class="row"><button class="btn p" data-act="saveEq" data-id="${esc(e.id)}" data-new="${isNew ? 1 : ""}">Save</button>${isNew ? "" : `<button class="btn" data-act="hours" data-id="${esc(e.id)}">Log hours</button><button class="btn d" data-act="delEq" data-id="${esc(e.id)}">Delete</button>`}</div>
   ${isNew ? "" : `<h3>Maintenance tasks</h3><div class="list">${list("plans").filter(p => p.equipmentId === e.id).sort((a, b) => due(a).sort - due(b).sort).map(planRow).join("")}</div>
   <h3>History</h3><div class="list">${list("records").filter(r => r.equipmentId === e.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15).map(r => `<div class="item n" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title)}</div><div class="m">${esc(fmtD(r.date))} · ${esc(r.status)}</div></div></div>`).join("") || `<div class="empty">No records yet.</div>`}</div>`}`);
@@ -467,6 +476,7 @@ function readPTW(p) {
 }
 
 // ---------- actions ----------
+document.addEventListener("change", e => { if (e.target.id === "deptSel") { deptFilter = e.target.value; lsSet("deptFilter", deptFilter); render(); } });
 document.addEventListener("input", e => { if (e.target.id === "q") { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
 document.addEventListener("click", async e => {
   const t = e.target.closest("[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
@@ -488,6 +498,13 @@ document.addEventListener("click", async e => {
   switch (a) {
     case "close": return close();
     case "newEq": return eqForm(null);
+    case "setup": return setupSheet(t.dataset.dept || "");
+    case "setupDepts": return setupApply();
+    case "addDept": { const nm = val("newDept"); if (!nm) return toast("Type a department name"); if (depts().some(d => d.name.toLowerCase() === nm.toLowerCase())) return toast("That department exists");
+      save("departments", {id: uid(), name: nm}, "Created"); return setupSheet(""); }
+    case "delDept": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again: equipment stays, unassigned"; return; }
+      list("equipment").filter(x => x.dept === id).forEach(x => { x.dept = ""; save("equipment", x, "Department removed"); });
+      remove("departments", id); if (deptFilter === id) { deptFilter = "all"; lsSet("deptFilter", deptFilter); } return setupSheet(""); }
     case "newWO": return woForm(null);
     case "newPTW": return ptwForm(null, t.dataset.eq);
     case "saveMe": me = {name: val("meName"), role: val("meRole")}; site = val("siteIn"); lsSet("me", me); lsSet("site", site);
@@ -502,7 +519,7 @@ document.addEventListener("click", async e => {
     case "saveEq": {
       const tag = val("e_tag"), name = val("e_name"); if (!tag || !name) return toast("Equipment ID and name are needed");
       const isNew = !!t.dataset.new, cur = S.equipment[id] || {id};
-      const eq = Object.assign(cur, {tag, name, status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc")});
+      const eq = Object.assign(cur, {tag, name, status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc"), dept: val("e_dept")});
       if (isNew) { eq.type = val("e_type"); save("equipment", eq, "Added"); plansFromTemplate(eq.id, eq.type).forEach(p => { p.lastDate = today(); p.lastHours = eq.hours; p.baseline = true; save("plans", p); }); toast("Added with its maintenance tasks"); }
       else save("equipment", eq, "Edited");
       return close();
@@ -653,6 +670,48 @@ async function exportXlsx() {
   add("Inspection records", list("records").flatMap(r => r.items.map(it => ({Date: r.date, Equipment: eqName(r.equipmentId), Task: r.title, Activity: it.activity, Code: it.code === "NA" ? "N/A" : it.code, Note: it.note, Technician: r.sig.tech?.name, Supervisor: r.sig.sup?.name, "Rig manager": r.sig.mgr?.name, Status: r.status}))));
   const out = X.write(wb, {bookType: "xlsx", type: "array"});
   download("riglog-" + today() + ".xlsx", new Blob([out], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
+}
+
+// ---------- departments setup ----------
+// Team leads pick their departments; RigLog suggests the usual equipment for each.
+// Everything is optional: untick what they don't have, change counts, add their own later.
+function setupSheet(focusDept) {
+  const D = window.RIGLOG_DEPTS || {}, have = depts();
+  const rows = Object.keys(D).map(name => {
+    const ex = have.find(d => d.name === name), open = !!ex || name === focusDept;
+    return `<div class="card" style="margin-bottom:10px"><label class="chk" style="font-weight:600"><input type="checkbox" name="sdept" value="${esc(name)}" ${open ? "checked" : ""} ${ex ? "disabled" : ""}>${esc(name)}${ex ? ' <span class="pill g">added</span>' : ""}</label>
+      <p class="small mut" style="margin:6px 0">Suggested equipment. Untick what you don't have; set how many you have.</p>
+      <div class="grid g2">${D[name].map(tp => { const n = list("equipment").filter(x => x.type === tp && (!ex || x.dept === ex.id)).length;
+        return `<label class="chk" style="justify-content:space-between"><span><input type="checkbox" name="seq" data-dept="${esc(name)}" value="${esc(tp)}" ${n ? "" : "checked"}> ${esc(tp)}${n ? ` <span class="small mut">(${n} already)</span>` : ""}</span><input type="number" min="1" max="20" value="1" data-qty="${esc(name + "|" + tp)}" style="width:64px" aria-label="How many ${esc(tp)}"></label>`; }).join("")}</div></div>`; }).join("");
+  const custom = have.filter(d => !D[d.name]);
+  open(head("Departments and equipment") + `<p class="small mut">Tick your departments and the equipment each one has. Each item gets its own maintenance tasks. Nothing here is fixed: you can rename, remove or add equipment any time.</p>
+    ${rows}
+    <div class="card" style="margin-bottom:10px"><h3 style="margin-top:0">Your own departments</h3>${custom.map(d => `<div class="row" style="justify-content:space-between"><span>${esc(d.name)} · ${list("equipment").filter(x => x.dept === d.id).length} equipment</span><button class="btn s d" data-act="delDept" data-id="${esc(d.id)}">Remove</button></div>`).join("") || '<p class="small mut">None yet.</p>'}
+    <div class="row"><input type="text" id="newDept" placeholder="e.g. Well Testing" style="flex:1"><button class="btn" data-act="addDept">Add department</button></div></div>
+    <div class="row"><button class="btn p" data-act="setupDepts">Add ticked departments and equipment</button></div>`);
+}
+function setupApply() {
+  const D = window.RIGLOG_DEPTS || {}, PRE = window.RIGLOG_PREFIX || {};
+  const ticked = [...document.querySelectorAll('input[name="sdept"]')].filter(i => i.checked).map(i => i.value);
+  let nEq = 0, nDept = 0;
+  ticked.forEach(name => {
+    let d = depts().find(x => x.name === name);
+    if (!d) { d = {id: uid(), name}; save("departments", d, "Created"); nDept++; }
+    [...document.querySelectorAll(`input[name="seq"][data-dept="${CSS.escape(name)}"]:checked`)].forEach(cb => {
+      const tp = cb.value, q = Math.max(1, Math.min(20, +(document.querySelector(`[data-qty="${CSS.escape(name + "|" + tp)}"]`) || {}).value || 1));
+      const pre = PRE[tp] || tp.replace(/[^A-Z]/g, "").slice(0, 3) || "EQ";
+      for (let k = 0; k < q; k++) {
+        const used = new Set(list("equipment").map(x => x.tag)); let i = 1; while (used.has(pre + "-" + String(i).padStart(2, "0"))) i++;
+        const tag = pre + "-" + String(i).padStart(2, "0");
+        const eq = {id: uid(), tag, name: q > 1 || list("equipment").some(x => x.type === tp) ? `${tp} No. ${i}` : tp, type: tp, status: "In service", criticality: "Medium", hours: 0, hoursAt: today(), dept: d.id};
+        save("equipment", eq, "Added from setup");
+        plansFromTemplate(eq.id, tp).forEach(p => { p.lastDate = today(); p.lastHours = 0; p.baseline = true; save("plans", p); });
+        nEq++;
+      }
+    });
+  });
+  close(); toast(nDept || nEq ? `Added ${nDept} department${nDept === 1 ? "" : "s"} and ${nEq} equipment` : "Nothing ticked");
+  if (nEq) { location.hash = "#equipment"; render(); }
 }
 
 // ---------- sample data ----------
