@@ -12,13 +12,19 @@ def route(r):
     if "fonts.g" in u: return r.fulfill(body="", content_type="text/css")
     return r.continue_()
 U="http://localhost:8767/index.html"
+
+def pick(pg, name="Drilling"):
+    pg.wait_for_timeout(400)
+    if pg.locator("#ntName").count():
+        pg.fill("#ntName", name); pg.click("[data-act=newTeam]"); pg.wait_for_timeout(400)
+        if pg.locator("#panel [data-act=close]").is_visible(): pg.click("#panel [data-act=close]"); pg.wait_for_timeout(200)
 with sync_playwright() as p:
     b=p.chromium.launch(); ctx=b.new_context(viewport={"width":420,"height":900}); A=ctx.new_page()
     A.on("pageerror",lambda e: errs.append(str(e))); A.on("console",lambda m: m.type=="error" and errs.append(m.text)); A.route("**/*",route)
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
     A.goto(U); A.wait_for_timeout(700)
     A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(400)
-    A.fill("#coName","Obi Drilling"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(700)
+    A.fill("#coName","Obi Drilling"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(700); pick(A)
     print("welcome:", "Set up departments" in A.inner_text("main"))
     A.click("text=Set up departments and equipment"); A.wait_for_timeout(400)
     # tick Drilling and Cementing; untick MWD; 2 mud pumps

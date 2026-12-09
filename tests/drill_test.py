@@ -12,13 +12,19 @@ U="http://localhost:8770/index.html"
 # made-up test shifts: steady, then torque and drag rise, pressure drop, losses
 S=[("2026-12-01",0,6000,6180,5.0,8.0,30,2400,520,0,50,90,10.2,10.2),("2026-12-01",6,6180,6350,5.2,8.2,31,2420,520,0,55,100,10.2,10.2),
    ("2026-12-01",12,6350,6530,5.1,8.1,32,2410,520,0,50,95,10.2,10.2),("2026-12-01",18,6530,6600,5.5,10.5,44,2150,520,6,60,400,10.2,10.0)]
+
+def pick(pg, name="Drilling"):
+    pg.wait_for_timeout(400)
+    if pg.locator("#ntName").count():
+        pg.fill("#ntName", name); pg.click("[data-act=newTeam]"); pg.wait_for_timeout(400)
+        if pg.locator("#panel [data-act=close]").is_visible(): pg.click("#panel [data-act=close]"); pg.wait_for_timeout(200)
 with sync_playwright() as p:
     b=p.chromium.launch(); A=b.new_context(viewport={"width":420,"height":900}).new_page()
     A.on("pageerror",lambda e: errs.append(str(e))); A.route("**/*",route)
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
     A.goto(U); A.wait_for_timeout(600)
     A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
-    A.fill("#coName","Obi"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(500)
+    A.fill("#coName","Obi"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(500); pick(A)
     A.goto(U+"#drilling"); A.wait_for_timeout(300); print("empty:", "No shift reports yet" in A.inner_text("main"))
     for i,(d,h,fr,to,dh,tq,op,spp,fl,loss,bg,mg,mi,mo) in enumerate(S):
         A.click("[data-act=newRpt]"); A.wait_for_timeout(250)

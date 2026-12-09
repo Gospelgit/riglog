@@ -13,8 +13,8 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (drilling reports)";
-const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports"];
+const APP_VERSION = "9 Dec 2026 (teams)";
+const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem("riglog:" + k, JSON.stringify(v)); } catch {} };
@@ -23,9 +23,21 @@ let site = lsGet("site", "");
 let deptFilter = lsGet("deptFilter", "all");   // "all" or a department id
 const depts = () => Object.values(S.departments || {}).sort((a, b) => a.name.localeCompare(b.name));
 const deptName = id => (S.departments[id] || {}).name || "";
-const inDept = e => deptFilter === "all" || (e && e.dept === deptFilter);
+// Each person belongs to one team (department). They see their own team's work; owners and
+// rig/company managers can switch to any team or all teams. Teams that log drilling get the Drilling tab.
+const myCrew = () => acct && acct.userId && S.crew ? S.crew[acct.userId] : null;
+const myTeam = () => (myCrew() || {}).dept || "";
+const canSeeAll = () => !sb || !acct || ["Owner", "Rig Manager", "Company Man"].includes(acct.role);
+const isDrillName = n => /drill/i.test(n || "");
+const teamDrills = id => { const d = S.departments[id]; return !!(d && (d.drilling ?? isDrillName(d.name))); };
+function effFilter() {
+  if (!canSeeAll()) return myTeam() || "all";
+  return deptFilter === "all" || S.departments[deptFilter] ? deptFilter : "all";
+}
+const showDrilling = () => { if (!depts().length) return true; const f = effFilter(); return f === "all" ? depts().some(d => teamDrills(d.id)) : teamDrills(f); };
+const inDept = e => { const f = effFilter(); return f === "all" || (e && e.dept === f); };
 const eqInDept = id => inDept(S.equipment[id]);
-const deptPicker = () => depts().length ? `<select id="deptSel" aria-label="Department" style="max-width:220px"><option value="all">All departments</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === deptFilter ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>` : "";
+const deptPicker = () => depts().length && canSeeAll() ? `<select id="deptSel" aria-label="Department" style="max-width:220px"><option value="all">All departments</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === effFilter() ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>` : (myTeam() && S.departments[myTeam()] ? `<span class="pill b">${esc(S.departments[myTeam()].name)}</span>` : "");
 const ROLES = ["Technician", "Supervisor", "Rig Manager", "HSE Officer", "Company Man"];
 const CODES = [["S","Satisfactory"],["M","Monitor"],["D","Defect"],["CA","Corrective action"],["OOS","Out of service"],["NA","N/A"]];
 const EQ_STATUS = ["In service", "Standby", "Under maintenance", "Out of service", "Decommissioned"];
@@ -133,7 +145,7 @@ async function pull() {
       data.forEach(r => { changed = mergeOne(r.kind, r.id, Object.assign(r.data || {}, {updatedAt: r.data && r.data.updatedAt || r.updated_at}), r.deleted) || changed; });
       if (data.length) { const last = data[data.length - 1].server_at; more = data.length === 500 && last !== cursor; cursor = last; } else more = false;
     }
-    pullCursor = cursor; lsSet("pullCursor", pullCursor); dbReady = true; lastPullOk = Date.now();
+    pullCursor = cursor; lsSet("pullCursor", pullCursor); if (!dbReady) changed = true; dbReady = true; lastPullOk = Date.now();
   } catch (e) { if (e && /JWT|token/i.test(e.message || "")) toast("Please sign in again to sync"); }
   if (changed) render(); setSync();
 }
@@ -184,6 +196,22 @@ function wipeLocal() {
   TYPES.forEach(t => { Object.keys(S[t]).forEach(id => idbDel(t + "/" + id)); S[t] = {}; });
   outbox = []; lsSet("outbox", outbox); pullCursor = "1970-01-01T00:00:00Z"; lsSet("pullCursor", pullCursor);
   lsSet("deviceCompany", null); deptFilter = "all"; lsSet("deptFilter", deptFilter); site = ""; lsSet("site", site);
+}
+const needsTeam = () => sb && acct && acct.companyId && !myTeam() && (dbReady || !online());
+function joinTeam(deptId) {
+  if (!acct || !acct.userId) return;
+  save("crew", Object.assign(S.crew[acct.userId] || {id: acct.userId}, {dept: deptId, name: me.name || acct.name || ""}), "Joined team");
+  deptFilter = deptId; lsSet("deptFilter", deptFilter); toast("You're in " + (S.departments[deptId] || {}).name); render();
+}
+function vTeamPick() {
+  const D = Object.keys(window.RIGLOG_DEPTS || {}), have = depts();
+  return `<h2>Which team are you in?</h2><p class="mut">You'll see your team's equipment, schedule and reports. ${acct.role === "Owner" ? "As owner you can switch to any team later." : "You can change this later in More."}</p>
+  ${have.length ? `<div class="list" style="margin-bottom:16px">${have.map(d => `<div class="item n" data-act="pickTeam" data-id="${esc(d.id)}" style="cursor:pointer"><div><div class="t">${esc(d.name)}</div><div class="m">${list("equipment").filter(x => x.dept === d.id).length} equipment${teamDrills(d.id) ? " · logs drilling reports" : ""}</div></div><div class="end"><span class="pill b">Join</span></div></div>`).join("")}</div>` : ""}
+  <div class="card" style="max-width:520px"><h3 style="margin-top:0">${have.length ? "Or start a new team" : "Start your team"}</h3>
+  <div class="f"><label for="ntName">Team name</label><input type="text" id="ntName" list="ntList" placeholder="e.g. Cementing, or your own name"><datalist id="ntList">${D.map(n => `<option value="${esc(n)}">`).join("")}</datalist></div>
+  <label class="chk"><input type="checkbox" id="ntDrill"> This team logs drilling shift reports</label>
+  <div class="row" style="margin-top:10px"><button class="btn p" data-act="newTeam">Create team</button></div>
+  <p class="small mut">Suggested: ${D.map(esc).join(", ")}. Any name works.</p></div>`;
 }
 const needsAccount = () => sb && (!acct || !acct.companyId);
 async function authAction(kind) {
@@ -348,9 +376,11 @@ function render() {
   $("#siteName").textContent = site || "";
   document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.v === view));
   const v = $("#view"); const y = scrollY;
-  const gate = needsAccount(); $("#tabs").style.display = gate ? "none" : "";
-  v.innerHTML = gate ? vAccount() : ({dashboard: vDash, drilling: vDrill, schedule: vSched, equipment: vEquip, work: vWork, permits: vPermits, more: vMore})[view]();
-  if (!gate && view === "more") vTeamLoad();
+  const gate = needsAccount(), tgate = !gate && needsTeam(); $("#tabs").style.display = gate || tgate ? "none" : "";
+  const dl = document.querySelector('#tabs a[data-v="drilling"]'); if (dl) dl.style.display = showDrilling() ? "" : "none";
+  if (view === "drilling" && !showDrilling()) view = "dashboard";
+  v.innerHTML = gate ? vAccount() : tgate ? vTeamPick() : ({dashboard: vDash, drilling: vDrill, schedule: vSched, equipment: vEquip, work: vWork, permits: vPermits, more: vMore})[view]();
+  if (!gate && !tgate && view === "more") vTeamLoad();
   document.querySelectorAll("table.stack").forEach(tb => { const hs = [...tb.querySelectorAll("thead th")].map(h => h.textContent); tb.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => td.setAttribute("data-l", hs[i] || ""))); });
   scrollTo(0, y); setSync();
 }
@@ -420,6 +450,7 @@ function vMore() {
     <div class="row"><input type="text" id="delCoName" placeholder="Type the company name" style="flex:1"><button class="btn d" data-act="delCompany">Delete company</button></div></details>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn" data-act="signOut">Sign out</button><button class="btn" data-act="leaveCo">Leave company</button><button class="btn d" data-act="delAccount">Delete my account</button></div></div>` : ""}
   <div class="card"><h3 style="margin-top:0">You</h3><div class="f"><label for="meName">Your name (used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}"></div>
+  ${sb && acct && depts().length ? `<div class="f"><label for="meTeam">My team</label><select id="meTeam">${depts().map(d => `<option value="${esc(d.id)}" ${d.id === myTeam() ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div>` : ""}
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   <div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div><button class="btn p" data-act="saveMe">Save</button></div>
   <div class="card"><h3 style="margin-top:0">Departments</h3><p class="small mut">${depts().length ? depts().map(d => `${esc(d.name)} (${list("equipment").filter(x => x.dept === d.id).length})`).join(" · ") : "No departments yet."}</p>
@@ -475,7 +506,7 @@ function eqForm(e) {
   <div class="f"><label for="e_loc">Location</label><input type="text" id="e_loc" value="${esc(e.location)}"></div>
   <div class="f"><label for="e_insvc">In service since (optional)</label><input type="date" id="e_insvc" value="${esc(e.inService)}"></div>
   <div class="f"><label for="e_ohh">Hours at last overhaul (optional)</label><input type="number" id="e_ohh" value="${esc(e.overhaulHours ?? "")}" inputmode="numeric"></div>
-  <div class="f"><label for="e_dept">Department</label><select id="e_dept"><option value="">None</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === (e.dept || (isNew && deptFilter !== "all" ? deptFilter : "")) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
+  <div class="f"><label for="e_dept">Department</label><select id="e_dept"><option value="">None</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === (e.dept || (isNew ? (effFilter() !== "all" ? effFilter() : myTeam()) : "")) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
   <div class="row"><button class="btn p" data-act="saveEq" data-id="${esc(e.id)}" data-new="${isNew ? 1 : ""}">Save</button>${isNew ? "" : `<button class="btn" data-act="hours" data-id="${esc(e.id)}">Log hours</button><button class="btn d" data-act="delEq" data-id="${esc(e.id)}">Delete</button>`}</div>
   ${isNew ? "" : predCard(e)}
   ${isNew ? "" : `<h3>Maintenance tasks</h3><div class="list">${list("plans").filter(p => p.equipmentId === e.id).sort((a, b) => due(a).sort - due(b).sort).map(planRow).join("")}</div>
@@ -573,6 +604,11 @@ document.addEventListener("click", async e => {
     case "newEq": return eqForm(null);
     case "setup": return setupSheet(t.dataset.dept || "");
     case "newRpt": return rptForm(null);
+    case "pickTeam": return joinTeam(id);
+    case "newTeam": { const nm = val("ntName"); if (!nm) return toast("Type a team name");
+      let d = depts().find(x => x.name.toLowerCase() === nm.toLowerCase());
+      if (!d) { d = {id: uid(), name: nm, drilling: $("#ntDrill").checked || isDrillName(nm)}; save("departments", d, "Created"); }
+      joinTeam(d.id); if ((window.RIGLOG_DEPTS || {})[d.name] && !list("equipment").some(x => x.dept === d.id)) setupSheet(d.name); return; }
     case "saveRpt": return saveRpt(id);
     case "delRpt": if (t.dataset.sure) { remove("reports", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
     case "addHist": { const eq = S.equipment[id]; const d = val("h_date"); if (!d) return toast("Pick the date");
@@ -580,13 +616,13 @@ document.addEventListener("click", async e => {
     case "delHist": { const eq = S.equipment[id]; eq.history = (eq.history || []).filter(h => h.id !== t.dataset.h); save("equipment", eq, "Past failure removed"); return eqForm(eq); }
     case "setupDepts": return setupApply();
     case "addDept": { const nm = val("newDept"); if (!nm) return toast("Type a department name"); if (depts().some(d => d.name.toLowerCase() === nm.toLowerCase())) return toast("That department exists");
-      save("departments", {id: uid(), name: nm}, "Created"); return setupSheet(""); }
+      save("departments", {id: uid(), name: nm, drilling: isDrillName(nm)}, "Created"); return setupSheet(""); }
     case "delDept": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again: equipment stays, unassigned"; return; }
       list("equipment").filter(x => x.dept === id).forEach(x => { x.dept = ""; save("equipment", x, "Department removed"); });
       remove("departments", id); if (deptFilter === id) { deptFilter = "all"; lsSet("deptFilter", deptFilter); } return setupSheet(""); }
     case "newWO": return woForm(null);
     case "newPTW": return ptwForm(null, t.dataset.eq);
-    case "saveMe": me = {name: val("meName"), role: val("meRole")}; site = val("siteIn"); lsSet("me", me); lsSet("site", site);
+    case "saveMe": if ($("#meTeam") && val("meTeam") !== myTeam()) joinTeam(val("meTeam")); me = {name: val("meName"), role: val("meRole")}; site = val("siteIn"); lsSet("me", me); lsSet("site", site);
       if (sb && acct && acct.companyId && online()) { sb.from("members").update({name: me.name}).eq("company_id", acct.companyId).eq("user_id", acct.userId).then(() => {}); acct.name = me.name; lsSet("acct", acct); }
       toast("Saved"); return render();
     case "auSignin": return authAction("signin");
@@ -864,7 +900,7 @@ function saveRpt(id) {
   if (to < from) return toast("Depth to is less than depth from");
   const g = i => num(val(i)), r = Object.assign(S.reports[id] || {id}, {well, rig: val("d_rig"), date: val("d_date") || today(), startHr: Math.max(0, Math.min(23, g("d_start") ?? 0)), hours: g("d_hours"), section: val("d_sec"),
     depthFrom: from, depthTo: to, drillHrs: g("d_dh"), wob: g("d_wob"), rpm: g("d_rpm"), flow: g("d_flow"), spp: g("d_spp"), torqueOn: g("d_tqon"), torqueOff: g("d_tqoff"),
-    pickUp: g("d_pu"), slackOff: g("d_so"), rotWt: g("d_rot"), mwIn: g("d_mwi"), mwOut: g("d_mwo"), lossBph: g("d_loss"), bgGas: g("d_bg"), maxGas: g("d_mg"), lith: val("d_lith"), remarks: val("d_rem"), by: me.name});
+    pickUp: g("d_pu"), slackOff: g("d_so"), rotWt: g("d_rot"), mwIn: g("d_mwi"), mwOut: g("d_mwo"), lossBph: g("d_loss"), bgGas: g("d_bg"), maxGas: g("d_mg"), lith: val("d_lith"), remarks: val("d_rem"), by: me.name, dept: (S.reports[id] || {}).dept || myTeam()});
   save("reports", r, S.reports[id] ? "Edited" : "Logged"); drillWell = well; lsSet("drillWell", drillWell);
   const f = flagsFor(r); close(); toast(f.length ? `Saved · ${f.length} warning${f.length > 1 ? "s" : ""}` : "Saved · no warnings");
 }
@@ -894,7 +930,7 @@ function setupApply() {
   let nEq = 0, nDept = 0;
   ticked.forEach(name => {
     let d = depts().find(x => x.name === name);
-    if (!d) { d = {id: uid(), name}; save("departments", d, "Created"); nDept++; }
+    if (!d) { d = {id: uid(), name, drilling: isDrillName(name)}; save("departments", d, "Created"); nDept++; }
     [...document.querySelectorAll(`input[name="seq"][data-dept="${CSS.escape(name)}"]:checked`)].forEach(cb => {
       const tp = cb.value, q = Math.max(1, Math.min(20, +(document.querySelector(`[data-qty="${CSS.escape(name + "|" + tp)}"]`) || {}).value || 1));
       const pre = PRE[tp] || tp.replace(/[^A-Z]/g, "").slice(0, 3) || "EQ";
@@ -914,7 +950,7 @@ function setupApply() {
 
 // ---------- sample data ----------
 function loadDemo() {
-  const mk = (tag, name, type, hours, status) => { const e = {id: uid(), tag, name, type, hours, hoursAt: today(), status: status || "In service", criticality: "High", demo: true}; save("equipment", e, "Sample"); return e; };
+  const mk = (tag, name, type, hours, status) => { const e = {id: uid(), tag, name, type, hours, hoursAt: today(), status: status || "In service", criticality: "High", demo: true, dept: effFilter() !== "all" ? effFilter() : myTeam()}; save("equipment", e, "Sample"); return e; };
   const eqs = [mk("DE-01", "Diesel Engine No. 1", "Diesel Engine", 3215), mk("MP-01", "Mud Pump No. 1", "Mud Pump", 1840), mk("AC-01", "Air Compressor No. 1", "Air Compressor", 920), mk("CR-01", "Crane", "Crane", 4410), mk("GEN-01", "Generator No. 1", "Generator", 2760),
     mk("TD-01", "Top Drive", "Top Drive", 1460), mk("DW-01", "Drawworks", "Drawworks", 5120), mk("BOP-01", "BOP Stack and Accumulator", "BOP and Well Control", 0), mk("SS-01", "Shale Shaker No. 1", "Shale Shaker", 2210)];
   const back = [[0, 2, 3000], [1, 6, 1000], [2, 1, 0], [3, 0, 0], [4, 10, 2300], [5, 1, 1300], [6, 3, 4700], [7, 5, 0], [8, 0, 0]];
