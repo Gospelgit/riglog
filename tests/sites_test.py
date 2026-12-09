@@ -32,7 +32,8 @@ with sync_playwright() as p:
     A.goto(U+"#more"); A.wait_for_timeout(300); A.locator("[data-site]", has_text="Eleme workshop").click(); A.fill("#s_name","Eleme main workshop"); A.click("[data-act=saveSite]"); A.wait_for_timeout(300)
     A.goto(U+"#equipment"); A.select_option("#siteSel","all"); A.wait_for_timeout(300); print("renamed shows:", "Eleme main workshop" in A.inner_text("main"))
     # remove site keeps equipment
-    A.goto(U+"#more"); A.wait_for_timeout(300); A.locator("[data-site]", has_text="Eleme main").click(); A.click("[data-act=delSite]"); A.click("[data-act=delSite]"); A.wait_for_timeout(300)
-    A.goto(U+"#equipment"); A.wait_for_timeout(300); print("after remove, equipment kept:", A.locator("tr[data-eq]").count())
+    A.goto(U+"#more"); A.wait_for_timeout(300); A.locator("[data-site]", has_text="Eleme main").click(); A.click("[data-act=delSite]"); A.wait_for_timeout(200); A.check('input[name=dsMode][value=archive]'); A.click("[data-act=delSiteGo]"); A.wait_for_timeout(400); print("toast:", A.inner_text("#toast"))
+    A.goto(U+"#equipment"); A.wait_for_timeout(300); print("after remove with archive, equipment left:", A.locator("tr[data-eq]").count(), "| removed list:", A.evaluate("()=>document.title") and "")
+    A.goto(U+"#more"); A.wait_for_timeout(400); print("removed equipment card:", A.locator("[data-arch]").count())
     b.close()
 srv.terminate(); print("ERRORS:", errs)

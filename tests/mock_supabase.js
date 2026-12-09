@@ -96,7 +96,7 @@
         if (store.approvals.some(x => x.company_id === a.p_company && x.action === a.p_action && x.target === a.p_target && x.status === "pending")) return err("already waiting for approval");
         const others = store.members.filter(m => m.company_id === a.p_company && ["Owner","Admin"].includes(m.role) && m.user_id !== uid()).length;
         if (isAdmRole(a.p_company) && !others) { if (a.p_action === "remove_member") store.members = store.members.filter(m => !(m.company_id === a.p_company && m.user_id === a.p_target)); return ok("done"); }
-        const id = crypto.randomUUID(); store.approvals.push({id, company_id: a.p_company, action: a.p_action, target: a.p_target, target_name: a.p_target_name, requested_by: uid(), requested_name: me.name, status: "pending", created_at: new Date().toISOString()}); return ok(id); }
+        const id = crypto.randomUUID(); store.approvals.push({id, company_id: a.p_company, action: a.p_action, target: a.p_target, target_name: a.p_target_name, details: a.p_details || {}, requested_by: uid(), requested_name: me.name, status: "pending", created_at: new Date().toISOString()}); return ok(id); }
       if (fn === "decide_action") { const x = store.approvals.find(y => y.id === a.p_id); if (!isAdmRole(x.company_id)) return err("only an admin or the owner can approve"); if (x.requested_by === uid()) return err("someone else must approve your own request");
         if (!a.p_approve) { x.status = "declined"; return ok("declined"); }
         if (x.action === "remove_member") { store.members = store.members.filter(m => !(m.company_id === x.company_id && m.user_id === x.target)); x.status = "done"; return ok("done"); }

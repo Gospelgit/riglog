@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (approvals)";
+const APP_VERSION = "9 Dec 2026 (site removal choices)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -66,8 +66,8 @@ function siteForm(x) {
   <div class="grid g2"><div class="f"><label for="s_name">Name</label><input type="text" id="s_name" value="${esc(x.name)}" placeholder="e.g. Rig 1, Onne base, Eleme yard"></div>
   <div class="f"><label for="s_type">Type</label>${sel("s_type", SITE_TYPES, x.type)}</div>
   <div class="f"><label for="s_team">Team</label><select id="s_team"><option value="">Shared by all teams</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === x.team ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
-  <div class="row"><button class="btn p" data-act="saveSite" data-id="${esc(x.id)}">Save site</button>${isNew ? "" : `<button class="btn d" data-act="delSite" data-id="${esc(x.id)}">Remove site</button>`}</div>
-  ${isNew ? "" : `<p class="small mut">${n} equipment at this site. Removing the site keeps the equipment; it just has no site.</p>`}`);
+  <div class="row"><button class="btn p" data-act="saveSite" data-id="${esc(x.id)}">Save site</button>${isNew ? "" : `<button class="btn d" data-act="delSite" data-id="${esc(x.id)}">Remove site</button>`}</div><div id="delChoice" style="margin-top:12px"></div>
+  ${isNew ? "" : `<p class="small mut">${n} equipment at this site. When removing the site you choose whether its equipment moves, stays with no site, or is removed too.</p>`}`);
 }
 function saveSite(id) {
   const name = val("s_name"); if (!name) return toast("Type the site name");
@@ -277,8 +277,14 @@ async function loadRequests() {
 // ---------- two-person approval ----------
 // Removing a site, a team or a person needs a second Admin or the Owner to approve.
 const ACTIONS = {remove_site: "Remove site", remove_team: "Remove team", remove_member: "Remove person"};
-function removeSite(id) {
-  listAll("equipment").filter(e => e.site === id).forEach(e => { e.site = ""; save("equipment", e, "Site removed"); });
+// details.mode: "move" (to details.dest), "keep" (no site) or "archive" (remove the equipment too, kept with history).
+function removeSite(id, details, by) {
+  const d = details || {}, dest = d.mode === "move" && S.sites[d.dest] ? d.dest : "";
+  listAll("equipment").filter(e => e.site === id && !e.archived).forEach(e => {
+    if (d.mode === "archive") Object.assign(e, {site: "", archived: true, archivedAt: nowStamp(), archivedBy: (by || "") + " (site removed)"});
+    else e.site = dest;
+    save("equipment", e, d.mode === "archive" ? "Removed with its site" : dest ? "Moved to " + siteName(dest) : "Site removed");
+  });
   if (S.sites[id]) remove("sites", id); if (siteFilter === id) { siteFilter = "all"; lsSet("siteFilter", siteFilter); }
 }
 function removeDept(id) {
@@ -286,9 +292,9 @@ function removeDept(id) {
   listAll("sites").filter(x => x.team === id).forEach(x => { x.team = ""; save("sites", x, "Team removed"); });
   if (S.departments[id]) remove("departments", id); if (deptFilter === id) { deptFilter = "all"; lsSet("deptFilter", deptFilter); }
 }
-async function askApproval(action, target, name, doIt) {
+async function askApproval(action, target, name, doIt, details) {
   if (!online()) return toast("This needs signal so a second person can approve it");
-  const r = await sb.rpc("request_action", {p_company: acct.companyId, p_action: action, p_target: target, p_target_name: name});
+  const r = await sb.rpc("request_action", {p_company: acct.companyId, p_action: action, p_target: target, p_target_name: name, p_details: details || {}});
   if (r.error) { const m = r.error.message; return toast(m.includes("already") ? "Already waiting for approval" : m.includes("team lead") ? "This person leads a team. Make someone else lead first." : m.replace(/^.*?: /, "")); }
   if (r.data === "done") { doIt(); toast(ACTIONS[action] + ": done (no one else to approve)"); }
   else toast(`${ACTIONS[action]} sent for approval. An admin or the owner must approve it.`);
@@ -296,11 +302,11 @@ async function askApproval(action, target, name, doIt) {
 }
 async function loadApprovals() {
   const box = $("#apprBox"); if (!box || !sb || !online()) return;
-  const {data, error} = await sb.from("approvals").select("id,action,target,target_name,requested_by,requested_name,status,decided_name,created_at").eq("company_id", acct.companyId).in("status", ["pending", "approved"]).order("created_at");
+  const {data, error} = await sb.from("approvals").select("id,action,target,target_name,details,requested_by,requested_name,status,decided_name,created_at").eq("company_id", acct.companyId).in("status", ["pending", "approved"]).order("created_at");
   if (error) return;
   // Finish site/team removals that were approved but not yet carried out on a device.
   for (const a of data.filter(a => a.status === "approved" && isAdmin())) {
-    if (a.action === "remove_site") removeSite(a.target); if (a.action === "remove_team") removeDept(a.target);
+    if (a.action === "remove_site") removeSite(a.target, a.details, a.requested_name); if (a.action === "remove_team") removeDept(a.target);
     await sb.rpc("finish_action", {p_id: a.id});
   }
   const pend = data.filter(a => a.status === "pending"), forMe = pend.filter(a => isAdmin() && a.requested_by !== acct.userId), mine = pend.filter(a => a.requested_by === acct.userId);
@@ -734,9 +740,22 @@ document.addEventListener("click", async e => {
     case "newHaz": return hazForm(null);
     case "newSite": return siteForm(null);
     case "saveSite": return saveSite(id);
-    case "delSite": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to ask for removal"; return; }
-      if (!sb) { removeSite(id); close(); return toast("Site removed"); }
-      close(); return askApproval("remove_site", id, siteName(id), () => removeSite(id)); }
+    case "delSite": { const n = list("equipment").filter(e => e.site === id).length, box = $("#delChoice");
+      if (!n) { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to ask for removal"; return; }
+        if (!sb) { removeSite(id); close(); return toast("Site removed"); }
+        close(); return askApproval("remove_site", id, siteName(id), () => removeSite(id), {mode: "keep"}); }
+      const others = visibleSites().filter(x => x.id !== id), canArch = !sb || (acct && acct.teamLead);
+      box.innerHTML = `<div class="card"><h3 style="margin-top:0">${n} equipment at ${esc(siteName(id))}. What should happen to it?</h3>
+        <label class="chk"><input type="radio" name="dsMode" value="move" ${others.length ? "checked" : "disabled"}> Move it to another site</label>
+        <div class="f" style="margin-left:28px"><select id="dsDest" ${others.length ? "" : "disabled"}>${others.length ? others.map(x => `<option value="${esc(x.id)}">${esc(x.name)} (${esc(x.type)})</option>`).join("") : "<option>No other site yet</option>"}</select></div>
+        <label class="chk"><input type="radio" name="dsMode" value="keep" ${others.length ? "" : "checked"}> Keep it with no site</label>
+        ${canArch ? `<label class="chk"><input type="radio" name="dsMode" value="archive"> Remove the equipment too <span class="small mut">(kept with its history for admins)</span></label>` : ""}
+        <div class="row" style="margin-top:10px"><button class="btn d" data-act="delSiteGo" data-id="${esc(id)}">${sb ? "Ask to remove site" : "Remove site"}</button></div></div>`;
+      t.style.display = "none"; return; }
+    case "delSiteGo": { const mode = (document.querySelector('input[name="dsMode"]:checked') || {}).value || "keep", dest = mode === "move" ? val("dsDest") : "", n = list("equipment").filter(e => e.site === id).length;
+      const details = {mode, dest}, what = mode === "move" ? `move its ${n} equipment to ${siteName(dest)}` : mode === "archive" ? `remove its ${n} equipment too` : `keep its ${n} equipment with no site`;
+      if (!sb) { removeSite(id, details, me.name); close(); return toast("Site removed"); }
+      close(); return askApproval("remove_site", id, `${siteName(id)} (${what})`, () => removeSite(id, details, me.name), details); }
     case "saveHaz": return saveHaz(id);
     case "delHaz": if (t.dataset.sure) { remove("hazards", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
     case "pickTeam": pickTeamId = pickTeamId === id ? "" : id; render(); { const c = $("#tmCode"); if (c) c.focus(); } return;
