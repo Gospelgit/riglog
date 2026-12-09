@@ -37,5 +37,10 @@ with sync_playwright() as p:
     N=page(b); signup(N,"n@x.ng","Nkem",code); N.click("[data-act=pickTeam]"); N.fill("#tmCode",tcode.lower()); N.click("[data-act=joinTeamCode]"); N.wait_for_timeout(800); print("code join:", N.inner_text("#toast"))
     N.goto(U+"#equipment"); N.wait_for_timeout(500); print("N sees:", N.locator("tr[data-eq]").count())
     N.goto(U+"#more"); N.wait_for_timeout(400); print("N code visible (not lead):", N.locator("#myCode").count(), "| team line:", [l for l in N.inner_text("main").split("\n") if "Cementing" in l][:1])
+    # lead hands over to Mem via More
+    pull(N); push(L); L.goto(U+"#dashboard"); L.wait_for_timeout(300); L.goto(U+"#more"); L.wait_for_timeout(900)
+    print("lead checkbox gone:", L.locator("[data-mlead]").count() == 0)
+    L.click("summary:has-text('Hand over team lead')"); L.select_option("#leadTo", label="Mem"); L.click("[data-act=giveLead]"); L.click("[data-act=giveLead]"); L.wait_for_timeout(800)
+    print("handover:", L.inner_text("#toast"), "| lead still?", L.evaluate("JSON.parse(localStorage.getItem('riglog:acct')).teamLead"))
     b.close()
 srv.terminate(); print("ERRORS:", errs)

@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (admins)";
+const APP_VERSION = "9 Dec 2026 (team lead handover)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -302,15 +302,17 @@ async function vTeamLoad() {
   box.innerHTML = data.map(m => { const other = m.user_id !== acct.userId, mg = adm && canManage(m);
     return `<tr><td>${esc(m.name || "(no name)")}${other ? "" : " (you)"}</td><td>${mg ? `<select data-role="${esc(m.user_id)}">${roleOpts.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
     <td>${adm && (mg || !other) ? `<select data-mteam="${esc(m.user_id)}" aria-label="Team"><option value="">No team</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === m.team ? "selected" : ""}>${esc(d.name)}${d.id === m.team && m.team_lead ? " (lead)" : ""}</option>`).join("")}</select>
-      <label class="chk small"><input type="checkbox" data-mlead="${esc(m.user_id)}" ${m.team_lead ? "checked" : ""}> lead</label>` : esc((S.departments[m.team] || {}).name || "")}${m.team_lead && !(adm && (mg || !other)) ? " (lead)" : ""}</td>
+      ${m.team && !m.team_lead ? `<button class="btn s" data-act="mkLead" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Make lead</button>` : ""}` : esc((S.departments[m.team] || {}).name || "")}${m.team_lead && !(adm && (mg || !other)) ? " (lead)" : ""}</td>
     <td>${mg ? `<button class="btn s d" data-act="rmMember" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Remove</button>` : ""}</td></tr>`; }).join("");
+  const lt = $("#leadTo"); if (lt) { const mates = data.filter(m => m.team && m.team === acct.team && m.user_id !== acct.userId);
+    lt.innerHTML = mates.length ? `<option value="">Choose a team member</option>` + mates.map(m => `<option value="${esc(m.user_id)}">${esc(m.name || "(no name)")}</option>`).join("") : `<option value="">No one else in your team yet</option>`; }
   const tr = $("#xferTo"); if (tr) tr.innerHTML = `<option value="">Choose a member</option>` + data.filter(m => m.user_id !== acct.userId).map(m => `<option value="${esc(m.user_id)}">${esc(m.name || "(no name)")} · ${esc(m.role)}</option>`).join("");
 }
 document.addEventListener("change", async e => {
-  const mt = e.target.dataset && (e.target.dataset.mteam || e.target.dataset.mlead);
-  if (mt) { const row = e.target.closest("tr"), team = row.querySelector("[data-mteam]").value, lead = row.querySelector("[data-mlead]").checked;
-    const r = await sb.rpc("set_member_team", {p_company: acct.companyId, p_user: mt, p_team: team, p_lead: lead});
-    toast(r.error ? r.error.message : "Team updated"); if (mt === acct.userId) { await refreshAccount(); render(); } return; }
+  const mt = e.target.dataset && e.target.dataset.mteam;
+  if (mt) { const r = await sb.rpc("set_member_team", {p_company: acct.companyId, p_user: mt, p_team: e.target.value, p_lead: null});
+    toast(r.error ? (r.error.message.includes("hand over") ? "Hand over team lead before moving this person" : r.error.message) : "Team updated");
+    if (mt === acct.userId) await refreshAccount(); return render(); }
   const u = e.target.dataset && e.target.dataset.role; if (!u) return;
   const {error} = await sb.rpc("set_member_role", {p_company: acct.companyId, p_user: u, p_role: e.target.value});
   toast(error ? "Role not changed: " + error.message : "Role updated");
@@ -490,7 +492,9 @@ function vMore() {
   <div class="row" style="margin-top:12px"><button class="btn" data-act="signOut">Sign out</button><button class="btn" data-act="leaveCo">Leave company</button><button class="btn d" data-act="delAccount">Delete my account</button></div></div>` : ""}
   <div class="card"><h3 style="margin-top:0">You</h3><div class="f"><label for="meName">Your name (used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}"></div>
   ${sb && acct ? `<div class="f"><label>My team</label><div class="row" style="align-items:center"><b>${esc((S.departments[myTeam()] || {}).name || "No team")}</b>${acct.teamLead ? ' <span class="pill b">lead</span>' : ""}<button class="btn s" data-act="changeTeam">Change team</button></div>
-    ${acct.teamLead || (isAdmin() && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}</div>` : ""}
+    ${acct.teamLead || (isAdmin() && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}
+    ${acct.teamLead ? `<details><summary class="small"><b>Hand over team lead</b></summary><p class="small mut">A team always has a lead. Choose who takes over; you stay in the team as a member.</p>
+      <div class="row"><select id="leadTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="giveLead">Hand over</button></div></details>` : ""}</div>` : ""}
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   <div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div><button class="btn p" data-act="saveMe">Save</button></div>
   <div class="card"><h3 style="margin-top:0">Departments</h3><p class="small mut">${depts().length ? depts().map(d => `${esc(d.name)} (${list("equipment").filter(x => x.dept === d.id).length})`).join(" · ") : "No departments yet."}</p>
@@ -692,6 +696,10 @@ document.addEventListener("click", async e => {
     case "coJoin": return authAction("join");
     case "coCreate": return authAction("create");
     case "signOut": e.preventDefault(); return signOut();
+    case "mkLead": case "giveLead": { const u = a === "mkLead" ? id : val("leadTo"); if (!u) return toast("Choose who becomes team lead");
+      if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to confirm"; return; }
+      const r = await sb.rpc("transfer_team_lead", {p_company: acct.companyId, p_new_lead: u}); if (r.error) return toast(r.error.message);
+      await refreshAccount(); toast("Team lead handed over"); return render(); }
     case "rmMember": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove"; return; }
       const r = await sb.rpc("remove_member", {p_company: acct.companyId, p_user: id}); toast(r.error ? r.error.message : (t.dataset.name || "Member") + " removed"); return render(); }
     case "xferOwner": { const u = val("xferTo"); if (!u) return toast("Choose who becomes owner");
