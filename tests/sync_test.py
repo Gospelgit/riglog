@@ -1,6 +1,6 @@
 import subprocess, time, sys, json
 from playwright.sync_api import sync_playwright
-APP="/home/claude/riglog/app"; L="/tmp/libs"; MOCK=open("/home/claude/riglog/test/mock_supabase.js").read()
+APP="/home/claude/riglog/app"; L="/tmp/libs"; MOCK=open("/home/claude/riglog-gh/tests/mock_supabase.js").read()
 srv=subprocess.Popen([sys.executable,"-m","http.server","8766","-d",APP],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); time.sleep(1)
 LIBS={"jspdf.umd.min.js":f"{L}/jspdf-2.5.1/package/dist/jspdf.umd.min.js","jspdf.plugin.autotable.min.js":f"{L}/jspdf-autotable-3.8.2/package/dist/jspdf.plugin.autotable.min.js","xlsx.full.min.js":f"{L}/xlsx-0.18.5/package/dist/xlsx.full.min.js"}
 STORE={"users":{},"companies":[],"members":[],"records":[]}
@@ -36,7 +36,7 @@ with sync_playwright() as p:
     b=p.chromium.launch()
     # --- Device A: owner signs up, creates company, adds data
     ca,A=newpage(b); A.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); A.goto(U); A.wait_for_timeout(800)
-    assert "Sign in to RigLog" in main(A), main(A)[:200]
+    assert "Sign in" in main(A) and "Create an account" in main(A), main(A)[:200]
     assert not A.is_visible("#tabs")
     A.fill("#auEmail","caleb@co.ng"); A.fill("#auPw","short"); A.click("[data-act=auMode]"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300); print("short pw:", A.inner_text("#auMsg"))
     A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(500)
@@ -82,7 +82,7 @@ with sync_playwright() as p:
     C.fill("#coName","Other Co"); C.fill("#coMe2","Ola"); C.click("[data-act=coCreate]"); C.wait_for_timeout(900); C.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); C.wait_for_timeout(800); pick(C)
     print("C (other company) sees:", C.inner_text("main")[:40].replace("\n"," "))
     # sign out
-    B.goto(U+"#more"); B.wait_for_timeout(400); B.on("dialog", lambda d: d.accept()); B.click("[data-act=signOut]"); B.wait_for_timeout(400); print("B signed out:", "Sign in to RigLog" in main(B))
+    B.goto(U+"#more"); B.wait_for_timeout(400); B.on("dialog", lambda d: d.accept()); B.click("[data-act=signOut]"); B.wait_for_timeout(400); print("B signed out:", "Create an account" in main(B))
     A.screenshot(path="/home/claude/riglog/test/out/more_company.png", full_page=True)
     b.close()
 srv.terminate(); print("ERRORS:", errs)
