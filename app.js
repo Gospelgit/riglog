@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (privacy policy)";
+const APP_VERSION = "9 Dec 2026 (team photos)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -745,7 +745,8 @@ document.addEventListener("click", async e => {
     case "setup": return setupSheet(t.dataset.dept || "");
     case "newRpt": return rptForm(null);
     case "newHaz": return hazForm(null);
-    case "addMedia": { const k = t.dataset.kind, pid = t.dataset.id; return pickMedia(k, pid, () => { if (k === "comments") { const box = $("#cmMedia"); if (box) { box.innerHTML = mediaGrid("comments", pid); hydrateMedia(); } } else reopenParent(k, pid); }); }
+    case "addMedia": { const k = t.dataset.kind, pid = t.dataset.id, tm = t.dataset.hasteam ? t.dataset.team : undefined;
+      return pickMedia(k, pid, () => { if (k === "comments") { const box = $("#cmMedia"); if (box) { box.innerHTML = mediaGrid("comments", pid, true, tm); hydrateMedia(); } } else reopenParent(k, pid); }, tm); }
     case "delMedia": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove"; return; }
       const m = S.media[id]; m.removed = true; save("media", m, "Removed"); blobDel(id); const bk = $("#panel")._back; toast("Removed"); return bk ? reopenParent(bk[0], bk[1]) : close(); }
     case "mBack": { const bk = $("#panel")._back; return bk ? reopenParent(bk[0], bk[1]) : close(); }
@@ -1150,7 +1151,16 @@ const blobOpen = () => new Promise(res => { try { const r = indexedDB.open("rigl
 const blobPut = (k, v) => new Promise(res => { try { const tx = blobDb.transaction("b", "readwrite"); tx.objectStore("b").put(v, k); tx.oncomplete = () => res(true); tx.onerror = () => res(false); } catch { res(false); } });
 const blobGet = k => new Promise(res => { try { const r = blobDb.transaction("b").objectStore("b").get(k); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); } catch { res(null); } });
 const blobDel = k => { try { blobDb.transaction("b", "readwrite").objectStore("b").delete(k); } catch {} };
-const mediaOf = (kind, id) => list("media").filter(m => m.parentKind === kind && m.parentId === id && !m.removed).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
+// Photos and videos belong to a team: the team of the equipment (or the work order's equipment).
+// Only that team, and roles that see every team, can see them. Equipment with no team is company-wide.
+function teamOf(kind, id) {
+  if (kind === "equipment") return (S.equipment[id] || {}).dept || "";
+  if (kind === "workorders") return (S.equipment[(S.workorders[id] || {}).equipmentId] || {}).dept || "";
+  if (kind === "comments") { const c = S.comments[id]; return c ? teamOf(c.parentKind, c.parentId) : ""; }
+  return "";
+}
+const canSeeMedia = m => !sb || !m.team || canSeeAll() || m.team === myTeam() || m.byId === (acct && acct.userId);
+const mediaOf = (kind, id) => list("media").filter(m => m.parentKind === kind && m.parentId === id && !m.removed && canSeeMedia(m)).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
 let people = lsGet("people", []);   // [{user_id, name, team, role}] cached for offline @mentions
 async function loadPeople() {
   if (!sb || !acct || !acct.companyId || !online()) return;
@@ -1166,7 +1176,7 @@ async function shrinkImage(file) {
     return await new Promise(r => c.toBlob(b => r(b || file), "image/jpeg", 0.78));
   } catch { return file; }
 }
-function pickMedia(kind, id, after) {
+function pickMedia(kind, id, after, team) {
   const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/*,video/*"; inp.multiple = true;
   inp.onchange = async () => {
     let n = 0;
@@ -1177,8 +1187,9 @@ function pickMedia(kind, id, after) {
       const blob = isVid ? f : await shrinkImage(f), mid = uid(), ext = isVid ? (f.name.split(".").pop() || "mp4").toLowerCase() : "jpg";
       const mime = isVid ? (f.type || "video/mp4") : "image/jpeg";
       if (!(await blobPut(mid, blob))) { toast("Could not store the file on this device"); continue; }
-      const m = {id: mid, parentKind: kind, parentId: id, type: isVid ? "video" : "image", mime, ext, size: blob.size, by: me.name || "", byId: acct ? acct.userId : "", at: nowStamp(),
-        path: sb && acct && acct.companyId ? `${acct.companyId}/${mid}.${ext}` : "", uploaded: !sb};
+      const tm = team ?? teamOf(kind, id);
+      const m = {id: mid, parentKind: kind, parentId: id, team: tm, type: isVid ? "video" : "image", mime, ext, size: blob.size, by: me.name || "", byId: acct ? acct.userId : "", at: nowStamp(),
+        path: sb && acct && acct.companyId ? `${acct.companyId}/${tm || "_none"}/${mid}.${ext}` : "", uploaded: !sb};
       save("media", m, "Added");
       if (sb) { mediaQueue.push(mid); lsSet("mediaQueue", mediaQueue); }
       n++;
@@ -1218,9 +1229,9 @@ function hydrateMedia() {
     el.innerHTML = m.type === "video" ? `<video src="${esc(url)}" muted preload="metadata" playsinline></video><span class="play">▶</span>` : `<img src="${esc(url)}" alt="Photo by ${esc(m.by)}" loading="lazy">`;
   });
 }
-const mediaGrid = (kind, id, canAdd = true) => { const ms = mediaOf(kind, id);
+const mediaGrid = (kind, id, canAdd = true, team) => { const ms = mediaOf(kind, id);
   return `<div class="mgrid">${ms.map(m => `<button class="mthumb" data-mview="${esc(m.id)}" data-mthumb="${esc(m.id)}" aria-label="Open ${m.type}"></button>`).join("")}
-  ${canAdd ? `<button class="mthumb add" data-act="addMedia" data-kind="${esc(kind)}" data-id="${esc(id)}" aria-label="Add photo or video">+<span class="small">Photo / video</span></button>` : ""}</div>`; };
+  ${canAdd ? `<button class="mthumb add" data-act="addMedia" data-kind="${esc(kind)}" data-id="${esc(id)}" data-team="${esc(team ?? "")}" data-hasteam="${team === undefined ? "" : 1}" aria-label="Add photo or video">+<span class="small">Photo / video</span></button>` : ""}</div>`; };
 async function viewMedia(mid) {
   const m = S.media[mid]; if (!m) return;
   const url = await mediaUrl(m), canDel = m.byId === (acct && acct.userId) || isAdmin() || !sb;
@@ -1237,7 +1248,7 @@ function commentBox(kind, id) {
   const cs = commentsOf(kind, id);
   return `<h3>Comments</h3><div class="list">${cs.map(c => `<div class="item n" style="display:block"><div class="m"><b>${esc(c.by || "Someone")}</b> · ${esc(c.at)}</div><div style="white-space:pre-wrap;margin-top:4px">${mentionHtml(c.text)}</div>${mediaOf("comments", c.id).length ? mediaGrid("comments", c.id, false) : ""}</div>`).join("") || `<p class="small mut">No comments yet. Type @ to tag someone.</p>`}</div>
   <div class="f" style="position:relative;margin-top:10px"><label for="cmText">Add a comment</label><textarea id="cmText" placeholder="Type @ to tag someone" data-ckind="${esc(kind)}" data-cid="${esc(id)}"></textarea><div id="atList" class="atlist"></div></div>
-  <div id="cmMedia">${mediaGrid("comments", pendingCommentId)}</div>
+  <div id="cmMedia">${mediaGrid("comments", pendingCommentId, true, teamOf(kind, id))}</div>
   <div class="row"><button class="btn p" data-act="postComment" data-kind="${esc(kind)}" data-id="${esc(id)}">Post comment</button></div>`;
 }
 function postComment(kind, id) {

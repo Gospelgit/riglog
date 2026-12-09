@@ -51,10 +51,11 @@
     }
     return api;
   }
+  const canSeeFile = path => { const [co, tm] = path.split("/"); const m = store.members.find(x => x.company_id === co && x.user_id === uid()); return !!m && (tm === "_none" || m.team === tm || ["Owner","Admin","Rig Manager","Company Man"].includes(m.role)); };
   const storage = {from: () => ({
-    async upload(path, blob) { if (offline()) throw new TypeError("Failed to fetch"); if (!uid()) return err("not signed in"); const co = path.split("/")[0]; if (!isMember(co)) return err("new row violates row-level security policy");
+    async upload(path, blob) { if (offline()) throw new TypeError("Failed to fetch"); if (!uid()) return err("not signed in"); if (!canSeeFile(path)) return err("new row violates row-level security policy");
       const url = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }); store.files = store.files || {}; store.files[path] = url; return ok({path}); },
-    async createSignedUrl(path) { const co = path.split("/")[0]; if (!isMember(co) || !(store.files || {})[path]) return err("Object not found"); return ok({signedUrl: store.files[path]}); }
+    async createSignedUrl(path) { if (!canSeeFile(path) || !(store.files || {})[path]) return err("Object not found"); return ok({signedUrl: store.files[path]}); }
   })};
   window.supabase = {createClient: () => ({ storage,
     auth: {

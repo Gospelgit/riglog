@@ -49,5 +49,11 @@ with sync_playwright() as p:
     M.locator("[data-inbox]").first.click(); M.wait_for_timeout(1200); print("Emeka sees video:", M.locator("#panel [data-mview] video").count(), "| comment:", M.locator("#panel .mention").count())
     print("seen:", M.evaluate("localStorage.getItem(\"riglog:seenMentions\")"), M.evaluate("[...document.querySelectorAll(\"[data-inbox]\")].map(x=>x.dataset.inbox)"))
     M.click("#panel [data-act=close]"); M.wait_for_timeout(400); print("inbox after open:", M.locator("[data-inbox]").all_inner_texts())
+    # a cementing person in the same company must not see drilling photos; the owner (Caleb created the company) can
+    C=page(b); signup(C,"cem@gmail.com","Chi",code); C.fill("#ntName","Cementing"); C.click("[data-act=newTeam]"); C.wait_for_timeout(700)
+    vis = C.evaluate("window.__SB.records.filter(r=>r.kind==='media').map(r=>r.data.path.split('/').slice(1,2)[0])"); print("media paths team folder:", vis)
+    C.close() if False else None
+    print("cement user signed URL:", C.evaluate("(async()=>{const p=window.__SB.records.find(r=>r.kind==='media').data.path; const r=await window.supabase.createClient().storage.from('media').createSignedUrl(p,60); return r.error?r.error.message:'GOT FILE'})()"))
+    print("cement user sees drilling media in app:", C.evaluate("(()=>{try{return document.querySelectorAll('[data-mview]').length}catch(e){return -1}})()"))
     b.close()
 srv.terminate(); print("ERRORS:", errs)
