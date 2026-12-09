@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (sites)";
+const APP_VERSION = "9 Dec 2026 (approvals)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -47,9 +47,18 @@ const siteName = id => (S.sites[id] || {}).name || "";
 const effSite = () => siteFilter !== "all" && visibleSites().some(x => x.id === siteFilter) ? siteFilter : "all";
 const inSite = e => effSite() === "all" || (e && e.site === effSite());
 const inDept = e => inDept0(e) && inSite(e);
+const canDelEq = e => !sb || !!(e && acct && acct.teamLead && (!e.dept || e.dept === acct.team));
 const canManageSites = () => !sb || isAdmin() || (acct && acct.teamLead);
 const sitePicker = () => visibleSites().length ? `<select id="siteSel" aria-label="Site" style="max-width:200px"><option value="all">All sites</option>${visibleSites().map(x => `<option value="${esc(x.id)}" ${x.id === effSite() ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : "";
 const siteOpts = cur => `<option value="">No site</option>` + visibleSites().concat(cur && S.sites[cur] && !visibleSites().some(x => x.id === cur) ? [S.sites[cur]] : []).map(x => `<option value="${esc(x.id)}" ${x.id === cur ? "selected" : ""}>${esc(x.name)} (${esc(x.type)})</option>`).join("");
+function archView(e) {
+  const recs = listAll("records").filter(r => r.equipmentId === e.id).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const wos = listAll("workorders").filter(w => w.equipmentId === e.id).sort((a, b) => (b.no || "").localeCompare(a.no || ""));
+  open(head(`${e.tag} · ${e.name} (removed)`) + `<p class="small mut">${esc(e.type)} · ${esc(deptName(e.dept) || "No team")}${e.site ? " · " + esc(siteName(e.site)) : ""} · ${esc((e.hours || 0).toLocaleString())} h · removed ${esc(e.archivedAt || "")} by ${esc(e.archivedBy || "")}</p>
+  <h3>Inspection records (${recs.length})</h3>${recs.length ? `<div class="list">${recs.map(r => `<div class="item n" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title || r.planTitle || "Inspection")}</div><div class="m">${esc(r.date || "")} · ${esc(r.status || "")}</div></div></div>`).join("")}</div>` : `<p class="small mut">None.</p>`}
+  <h3>Work orders (${wos.length})</h3>${wos.length ? `<div class="list">${wos.map(w => `<div class="item n" data-wo="${esc(w.id)}"><div><div class="t">${esc(w.no)} · ${esc(w.description)}</div><div class="m">${esc(w.status)} · ${esc(w.date || "")}</div></div></div>`).join("")}</div>` : `<p class="small mut">None.</p>`}
+  ${(e.history || []).length ? `<h3>Past failures</h3><div class="list">${e.history.map(h => `<div class="item n"><div><div class="t">${esc(h.what || "Failure")}</div><div class="m">${esc(h.date)}${h.hours != null ? " · " + esc(h.hours) + " h" : ""}</div></div></div>`).join("")}</div>` : ""}`);
+}
 function siteForm(x) {
   const isNew = !x; x = x || {id: uid(), name: "", type: "Rig", team: isAdmin() || !sb ? "" : myTeam()};
   const n = list("equipment").filter(e => e.site === x.id).length;
@@ -265,6 +274,39 @@ async function loadRequests() {
   const {data, error} = await q; if (error || !data.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">Join requests</h3><div class="list">${data.map(r => `<div class="item a"><div><div class="t">${esc(r.name || "Someone")} → ${esc((S.departments[r.team] || {}).name || "team")}</div><div class="m">${esc(r.message || "No message")}</div></div><div class="end"><button class="btn s p" data-act="reqYes" data-id="${esc(r.id)}">Approve</button> <button class="btn s" data-act="reqNo" data-id="${esc(r.id)}">Decline</button></div></div>`).join("")}</div></div>`;
 }
+// ---------- two-person approval ----------
+// Removing a site, a team or a person needs a second Admin or the Owner to approve.
+const ACTIONS = {remove_site: "Remove site", remove_team: "Remove team", remove_member: "Remove person"};
+function removeSite(id) {
+  listAll("equipment").filter(e => e.site === id).forEach(e => { e.site = ""; save("equipment", e, "Site removed"); });
+  if (S.sites[id]) remove("sites", id); if (siteFilter === id) { siteFilter = "all"; lsSet("siteFilter", siteFilter); }
+}
+function removeDept(id) {
+  listAll("equipment").filter(x => x.dept === id).forEach(x => { x.dept = ""; save("equipment", x, "Team removed"); });
+  listAll("sites").filter(x => x.team === id).forEach(x => { x.team = ""; save("sites", x, "Team removed"); });
+  if (S.departments[id]) remove("departments", id); if (deptFilter === id) { deptFilter = "all"; lsSet("deptFilter", deptFilter); }
+}
+async function askApproval(action, target, name, doIt) {
+  if (!online()) return toast("This needs signal so a second person can approve it");
+  const r = await sb.rpc("request_action", {p_company: acct.companyId, p_action: action, p_target: target, p_target_name: name});
+  if (r.error) { const m = r.error.message; return toast(m.includes("already") ? "Already waiting for approval" : m.includes("team lead") ? "This person leads a team. Make someone else lead first." : m.replace(/^.*?: /, "")); }
+  if (r.data === "done") { doIt(); toast(ACTIONS[action] + ": done (no one else to approve)"); }
+  else toast(`${ACTIONS[action]} sent for approval. An admin or the owner must approve it.`);
+  render();
+}
+async function loadApprovals() {
+  const box = $("#apprBox"); if (!box || !sb || !online()) return;
+  const {data, error} = await sb.from("approvals").select("id,action,target,target_name,requested_by,requested_name,status,decided_name,created_at").eq("company_id", acct.companyId).in("status", ["pending", "approved"]).order("created_at");
+  if (error) return;
+  // Finish site/team removals that were approved but not yet carried out on a device.
+  for (const a of data.filter(a => a.status === "approved" && isAdmin())) {
+    if (a.action === "remove_site") removeSite(a.target); if (a.action === "remove_team") removeDept(a.target);
+    await sb.rpc("finish_action", {p_id: a.id});
+  }
+  const pend = data.filter(a => a.status === "pending"), forMe = pend.filter(a => isAdmin() && a.requested_by !== acct.userId), mine = pend.filter(a => a.requested_by === acct.userId);
+  box.innerHTML = (forMe.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">Needs your approval</h3><div class="list">${forMe.map(a => `<div class="item a"><div><div class="t">${esc(ACTIONS[a.action])}: ${esc(a.target_name)}</div><div class="m">Asked by ${esc(a.requested_name || "someone")}</div></div><div class="end"><button class="btn s p" data-act="apYes" data-id="${esc(a.id)}">Approve</button> <button class="btn s" data-act="apNo" data-id="${esc(a.id)}">Decline</button></div></div>`).join("")}</div></div>` : "")
+    + (mine.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">Waiting for approval</h3><div class="list">${mine.map(a => `<div class="item n"><div><div class="t">${esc(ACTIONS[a.action])}: ${esc(a.target_name)}</div><div class="m">Asked by you · an admin or the owner must approve</div></div></div>`).join("")}</div></div>` : "");
+}
 async function loadTeamCode() {
   const el = $("#myCode"); if (!el || !online()) return;
   const r = await sb.rpc("team_code", {p_company: acct.companyId, p_team: acct.team}); el.textContent = r.error ? "(not available)" : r.data;
@@ -352,7 +394,9 @@ addEventListener("online", () => { refreshAccount().then(() => { flush(); pull()
 
 // ---------- domain ----------
 const eqName = id => S.equipment[id] ? S.equipment[id].tag + " · " + S.equipment[id].name : "Unknown equipment";
-const list = t => Object.values(S[t]);
+// Removed equipment is archived, not deleted: hidden from everyday lists, kept with its history for admins.
+const listAll = t => Object.values(S[t]);
+const list = t => t === "equipment" ? listAll(t).filter(e => !e.archived) : t === "plans" ? listAll(t).filter(p => !(S.equipment[p.equipmentId] || {}).archived) : listAll(t);
 function due(p) {
   const eq = S.equipment[p.equipmentId];
   if (!p.interval) return {st: "n", label: "Set interval", left: null, sort: 9e9};
@@ -451,7 +495,7 @@ function render() {
   if (view === "drilling" && !showDrilling()) view = "dashboard";
   v.innerHTML = gate ? vAccount() : tgate ? vTeamPick() : ({dashboard: vDash, drilling: vDrill, schedule: vSched, equipment: vEquip, work: vWork, permits: vPermits, more: vMore})[view]();
   if (!gate && !tgate && view === "more") { vTeamLoad(); loadTeamCode(); if (openHandover) { openHandover = false; const hb = $("#handoverBox"); if (hb) setTimeout(() => hb.scrollIntoView({block: "center"}), 50); } }
-  if (!gate && !tgate && (view === "more" || view === "dashboard")) loadRequests();
+  if (!gate && !tgate && (view === "more" || view === "dashboard")) { loadRequests(); loadApprovals(); }
   document.querySelectorAll("table.stack").forEach(tb => { const hs = [...tb.querySelectorAll("thead th")].map(h => h.textContent); tb.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => td.setAttribute("data-l", hs[i] || ""))); });
   scrollTo(0, y); setSync();
 }
@@ -466,7 +510,7 @@ function vDash() {
   const urgent = ps.filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].sort - b[1].sort).slice(0, 12);
   const toSign = list("records").filter(r => r.status !== "Verified").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
   if (!list("equipment").length) return `<h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
-  return `<div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
+  return `<div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
   <div class="grid g4" style="margin-bottom:18px"><a class="stat r" href="#schedule"><b>${n("r")}</b><span>Overdue</span></a><a class="stat a" href="#schedule"><b>${n("a")}</b><span>Due soon</span></a>
   <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
   <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
@@ -514,7 +558,7 @@ function vMore() {
   return `<h2>More</h2><div class="grid g2">
   ${sb && acct ? `<div class="card"><h3 style="margin-top:0">Company</h3><p><b>${esc(acct.companyName)}</b><br><span class="small mut">Signed in as ${esc(acct.email)} · ${esc(acct.role)}</span></p>
   <p class="small">Company code (to join ${esc(acct.companyName)}): <b class="cond" style="font-size:20px;letter-spacing:.08em">${esc(acct.joinCode)}</b><br><span class="mut">New people use this first, then their team code.</span></p>
-  <div id="reqBox"></div>
+  <div id="apprBox"></div><div id="reqBox"></div>
   <div class="scroll"><table><thead><tr><th>Member</th><th>Role</th><th>Team</th><th></th></tr></thead><tbody id="team"><tr><td colspan="4" class="small mut">${online() ? "Loading…" : "Team list needs signal"}</td></tr></tbody></table></div>
   ${acct.role === "Owner" ? `<details style="margin-top:12px"><summary class="small"><b>Hand over ownership</b></summary><p class="small mut">For when the person who set up the company is leaving. The new owner can manage people and departments; you become a Supervisor.</p>
     <div class="row"><select id="xferTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="xferOwner">Make owner</button></div></details>
@@ -528,6 +572,7 @@ function vMore() {
       <div class="row"><select id="leadTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="giveLead">Hand over</button></div></details>` : ""}</div>` : ""}
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   ${sb ? "" : `<div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div>`}<button class="btn p" data-act="saveMe">Save</button></div>
+  ${(!sb || isAdmin()) && listAll("equipment").some(e => e.archived) ? `<div class="card"><h3 style="margin-top:0">Removed equipment</h3><p class="small mut">Removed by team leads. Kept so you can see their history.</p><div class="list">${listAll("equipment").filter(e => e.archived).map(e => `<div class="item n" data-arch="${esc(e.id)}" style="cursor:pointer"><div><div class="t">${esc(e.tag)} · ${esc(e.name)}</div><div class="m">${esc(deptName(e.dept) || "No team")} · removed ${esc(e.archivedAt || "")} by ${esc(e.archivedBy || "")}</div></div></div>`).join("")}</div></div>` : ""}
   <div class="card"><h3 style="margin-top:0">Sites</h3><p class="small mut">Rigs, bases, yards, workshops or plants your teams work at. Optional: skip this if you work from one place.</p>
   ${allSites().length ? `<div class="list" style="margin-bottom:10px">${allSites().map(x => `<div class="item n" ${canManageSites() ? `data-site="${esc(x.id)}" style="cursor:pointer"` : ""}><div><div class="t">${esc(x.name)}</div><div class="m">${esc(x.type)} · ${x.team ? esc(deptName(x.team)) : "shared"} · ${list("equipment").filter(e => e.site === x.id).length} equipment</div></div></div>`).join("")}</div>` : ""}
   ${canManageSites() ? `<button class="btn" data-act="newSite">Add a site</button>` : `<p class="small mut">Team leads and admins can add sites.</p>`}</div>
@@ -586,7 +631,7 @@ function eqForm(e) {
   <div class="f"><label for="e_insvc">In service since (optional)</label><input type="date" id="e_insvc" value="${esc(e.inService)}"></div>
   <div class="f"><label for="e_ohh">Hours at last overhaul (optional)</label><input type="number" id="e_ohh" value="${esc(e.overhaulHours ?? "")}" inputmode="numeric"></div>
   <div class="f"><label for="e_dept">Department</label><select id="e_dept"><option value="">None</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === (e.dept || (isNew ? (effFilter() !== "all" ? effFilter() : myTeam()) : "")) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
-  <div class="row"><button class="btn p" data-act="saveEq" data-id="${esc(e.id)}" data-new="${isNew ? 1 : ""}">Save</button>${isNew ? "" : `<button class="btn" data-act="hours" data-id="${esc(e.id)}">Log hours</button><button class="btn d" data-act="delEq" data-id="${esc(e.id)}">Delete</button>`}</div>
+  <div class="row"><button class="btn p" data-act="saveEq" data-id="${esc(e.id)}" data-new="${isNew ? 1 : ""}">Save</button>${isNew ? "" : `<button class="btn" data-act="hours" data-id="${esc(e.id)}">Log hours</button>${canDelEq(e) ? `<button class="btn d" data-act="delEq" data-id="${esc(e.id)}">Remove equipment</button>` : ""}`}</div>
   ${isNew ? "" : predCard(e)}
   ${isNew ? "" : `<h3>Maintenance tasks</h3><div class="list">${list("plans").filter(p => p.equipmentId === e.id).sort((a, b) => due(a).sort - due(b).sort).map(planRow).join("")}</div>
   <h3>History</h3><div class="list">${list("records").filter(r => r.equipmentId === e.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15).map(r => `<div class="item n" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title)}</div><div class="m">${esc(fmtD(r.date))} · ${esc(r.status)}</div></div></div>`).join("") || `<div class="empty">No records yet.</div>`}</div>`}`);
@@ -661,7 +706,7 @@ function readPTW(p) {
 document.addEventListener("change", e => { if (e.target.id === "siteSel") { siteFilter = e.target.value; lsSet("siteFilter", siteFilter); return render(); } if (e.target.id === "deptSel") { deptFilter = e.target.value; lsSet("deptFilter", deptFilter); render(); } });
 document.addEventListener("input", e => { if (e.target.id === "q") { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-site],[data-haz],[data-rpt],[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
+  const t = e.target.closest("[data-arch],[data-site],[data-haz],[data-rpt],[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
   if (!t) { if (e.target.id === "sheet") close(); return; }
   if (t.dataset.c) { const box = t.parentElement; box.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === t)); return; }
   if (t.dataset.clear) { const p = pads[t.dataset.clear]; p.c.getContext("2d").clearRect(0, 0, p.c.width, p.c.height); p.used = false; return; }
@@ -669,6 +714,7 @@ document.addEventListener("click", async e => {
   if (t.dataset.rpt) return rptForm(S.reports[t.dataset.rpt]);
   if (t.dataset.haz) return hazForm(S.hazards[t.dataset.haz]);
   if (t.dataset.site) return siteForm(S.sites[t.dataset.site]);
+  if (t.dataset.arch) return archView(S.equipment[t.dataset.arch]);
   if (t.dataset.sf) { vSched.f = t.dataset.sf; return render(); }
   if (t.dataset.wm) { woMode = t.dataset.wm; return render(); }
   const a = t.dataset.act;
@@ -688,9 +734,9 @@ document.addEventListener("click", async e => {
     case "newHaz": return hazForm(null);
     case "newSite": return siteForm(null);
     case "saveSite": return saveSite(id);
-    case "delSite": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove"; return; }
-      list("equipment").filter(e => e.site === id).forEach(e => { e.site = ""; save("equipment", e, "Site removed"); }); remove("sites", id);
-      if (siteFilter === id) { siteFilter = "all"; lsSet("siteFilter", siteFilter); } close(); return toast("Site removed"); }
+    case "delSite": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to ask for removal"; return; }
+      if (!sb) { removeSite(id); close(); return toast("Site removed"); }
+      close(); return askApproval("remove_site", id, siteName(id), () => removeSite(id)); }
     case "saveHaz": return saveHaz(id);
     case "delHaz": if (t.dataset.sure) { remove("hazards", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
     case "pickTeam": pickTeamId = pickTeamId === id ? "" : id; render(); { const c = $("#tmCode"); if (c) c.focus(); } return;
@@ -724,9 +770,9 @@ document.addEventListener("click", async e => {
     case "xDel": t.closest(".xitem").remove(); return;
     case "addDept": { const nm = val("newDept"); if (!nm) return toast("Type a department name"); if (depts().some(d => d.name.toLowerCase() === nm.toLowerCase())) return toast("That department exists");
       save("departments", {id: uid(), name: nm, drilling: isDrillName(nm)}, "Created"); return setupSheet(""); }
-    case "delDept": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again: equipment stays, unassigned"; return; }
-      list("equipment").filter(x => x.dept === id).forEach(x => { x.dept = ""; save("equipment", x, "Department removed"); });
-      remove("departments", id); if (deptFilter === id) { deptFilter = "all"; lsSet("deptFilter", deptFilter); } return setupSheet(""); }
+    case "delDept": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to ask for removal"; return; }
+      if (!sb) { removeDept(id); return setupSheet(""); }
+      close(); return askApproval("remove_team", id, deptName(id), () => removeDept(id)); }
     case "newWO": return woForm(null);
     case "newPTW": return ptwForm(null, t.dataset.eq);
     case "saveMe": me = {name: val("meName"), role: val("meRole")}; if ($("#siteIn")) { site = val("siteIn"); lsSet("site", site); } lsSet("me", me);
@@ -742,8 +788,12 @@ document.addEventListener("click", async e => {
       if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to confirm"; return; }
       const r = await sb.rpc("transfer_team_lead", {p_company: acct.companyId, p_new_lead: u}); if (r.error) return toast(r.error.message);
       await refreshAccount(); toast("Team lead handed over"); return render(); }
+    case "apYes": case "apNo": { const r = await sb.rpc("decide_action", {p_id: id, p_approve: a === "apYes"});
+      if (r.error) return toast(r.error.message.replace(/^.*?: /, ""));
+      if (r.data === "approved") { await loadApprovals(); toast("Approved and done"); } else toast(r.data === "done" ? "Approved: person removed" : "Declined");
+      return render(); }
     case "rmMember": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove"; return; }
-      const r = await sb.rpc("remove_member", {p_company: acct.companyId, p_user: id}); toast(r.error ? (r.error.message.includes("team lead") ? "This person leads a team. Tap Make lead on someone else in that team first." : r.error.message) : (t.dataset.name || "Member") + " removed"); return render(); }
+      return askApproval("remove_member", id, t.dataset.name || "Member", () => {}); }
     case "xferOwner": { const u = val("xferTo"); if (!u) return toast("Choose who becomes owner");
       if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to confirm"; return; }
       const r = await sb.rpc("transfer_ownership", {p_company: acct.companyId, p_new_owner: u, p_my_new_role: "Supervisor"});
@@ -769,7 +819,8 @@ document.addEventListener("click", async e => {
       else save("equipment", eq, "Edited");
       return close();
     }
-    case "delEq": if (t.dataset.sure) { list("plans").filter(p => p.equipmentId === id).forEach(p => remove("plans", p.id)); remove("equipment", id); close(); return toast("Deleted"); }
+    case "delEq": if (t.dataset.sure) { const eq = S.equipment[id]; if (!canDelEq(eq)) return toast("Only the team lead can remove equipment");
+      Object.assign(eq, {archived: true, archivedAt: nowStamp(), archivedBy: me.name || acct && acct.name || ""}); save("equipment", eq, "Removed by team lead"); close(); return toast("Removed. Admins can still see its history."); }
       t.dataset.sure = 1; t.textContent = "Tap again to delete with its tasks"; return;
     case "hours": { const v = num(val("e_hours")); if (v == null) return; const eq = S.equipment[id]; eq.hours = v; eq.hoursAt = today(); save("equipment", eq, "Hours logged: " + v); return toast("Hours logged"); }
     case "savePlan": { const p = S.plans[id]; p.kind = val("p_kind"); p.interval = num(val("p_int")); p.ptwRequired = $("#p_ptw").checked; if (val("p_ld")) p.lastDate = val("p_ld"); if ($("#p_lh")) p.lastHours = num(val("p_lh")); p.baseline = false; save("plans", p, "Schedule edited"); return planSheet(p); }
@@ -909,7 +960,7 @@ async function pdfPTW(p) {
 async function exportXlsx() {
   try { await loadLib(XLSX_SRC, () => window.XLSX); } catch { return toast("Excel export needs one-time internet to load"); }
   const X = window.XLSX, wb = X.utils.book_new(), add = (n, rows) => X.utils.book_append_sheet(wb, X.utils.json_to_sheet(rows.length ? rows : [{}]), n);
-  add("Equipment", list("equipment").map(e => ({"Equipment ID": e.tag, Name: e.name, Type: e.type, Status: e.status, Criticality: e.criticality, "Current hours": e.hours, "Hours updated": e.hoursAt, "Make / model": e.make, "Serial no.": e.serial, Site: siteName(e.site), Department: deptName(e.dept), Position: e.location, "Certification due": e.certDue})));
+  add("Equipment", listAll("equipment").map(e => ({"Equipment ID": e.tag, Removed: e.archived ? `${e.archivedAt || ""} by ${e.archivedBy || ""}` : "", Name: e.name, Type: e.type, Status: e.status, Criticality: e.criticality, "Current hours": e.hours, "Hours updated": e.hoursAt, "Make / model": e.make, "Serial no.": e.serial, Site: siteName(e.site), Department: deptName(e.dept), Position: e.location, "Certification due": e.certDue})));
   add("Sites", allSites().map(x => ({Site: x.name, Type: x.type, Team: x.team ? deptName(x.team) : "Shared", Equipment: list("equipment").filter(e => e.site === x.id).length})));
   add("Schedule", list("plans").map(p => { const d = due(p); return {"Equipment": eqName(p.equipmentId), Task: p.title, "Interval type": p.kind, Interval: p.interval, "Last done (date)": p.lastDate, "Last done (hours)": p.lastHours, "Next due": d.next || "", Status: d.label, "PTW required": p.ptwRequired ? "Yes" : "No"}; }));
   add("Work orders", list("workorders").map(w => ({"WO no.": w.no, Date: w.date, Equipment: eqName(w.equipmentId), Type: w.type, Description: w.description, "PTW no.": w.ptwNo, Priority: w.priority, Status: w.status, Result: w.result, "Assigned to": w.assignee, Findings: w.findings, "Corrective action": w.corrective, Parts: w.parts, "Labour h": w.labour, "Downtime h": w.downtime, Completed: w.completed})));
@@ -1083,7 +1134,7 @@ function setupSheet(focusDept) {
     ${names.map(card).join("")}
     <div class="card" style="margin-bottom:10px"><h3 style="margin-top:0">Add a department</h3>
     <div class="row"><input type="text" id="newDept" placeholder="e.g. Well Testing" style="flex:1"><button class="btn" data-act="addDept">Add department</button></div>
-    ${have.filter(d => !D[d.name]).map(d => `<div class="row" style="justify-content:space-between;margin-top:8px"><span class="small">${esc(d.name)} · ${list("equipment").filter(x => x.dept === d.id).length} equipment</span><button class="btn s d" data-act="delDept" data-id="${esc(d.id)}">Remove</button></div>`).join("")}</div>
+    ${have.map(d => `<div class="row" style="justify-content:space-between;margin-top:8px"><span class="small">${esc(d.name)} · ${list("equipment").filter(x => x.dept === d.id).length} equipment</span>${!sb || isAdmin() || (acct.teamLead && acct.team === d.id) ? `<button class="btn s d" data-act="delDept" data-id="${esc(d.id)}">Remove team</button>` : ""}</div>`).join("")}</div>
     <div class="row"><button class="btn p" data-act="setupDepts">Add ticked equipment</button></div>`);
 }
 function setupAddExtra(btn) {

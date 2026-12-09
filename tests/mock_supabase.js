@@ -9,7 +9,7 @@
   function q(table) {
     const f = []; let lim = 1e9, ord = null, mode = "select", payload = null, sel = "";
     const api = {
-      select(s) { sel = s; return api; }, eq(k, v) { f.push(r => r[k] === v); return api; }, gt(k, v) { f.push(r => r[k] > v); return api; },
+      select(s) { sel = s; return api; }, eq(k, v) { f.push(r => r[k] === v); return api; }, in(k, vs) { f.push(r => vs.includes(r[k])); return api; }, gt(k, v) { f.push(r => r[k] > v); return api; },
       order(k) { ord = k; return api; }, limit(n) { lim = n; return api; },
       upsert(row) { mode = "upsert"; payload = row; return api; }, update(p) { mode = "update"; payload = p; return api; },
       then(res, rej) { return Promise.resolve(run()).then(res, rej); }
@@ -28,6 +28,13 @@
         let rows = store.records.filter(r => isMember(r.company_id)).filter(r => f.every(fn => fn(r)));
         if (ord) rows.sort((a, b) => a[ord] < b[ord] ? -1 : 1);
         return ok(JSON.parse(JSON.stringify(rows.slice(0, lim))));
+      }
+      if (table === "approvals") {
+        store.approvals = store.approvals || [];
+        const me = c => store.members.find(x => x.company_id === c && x.user_id === uid());
+        let rows = store.approvals.filter(a => a.requested_by === uid() || (me(a.company_id) && ["Owner","Admin"].includes(me(a.company_id).role))).filter(r => f.every(fn => fn(r)));
+        if (ord) rows.sort((a, b) => a[ord] < b[ord] ? -1 : 1);
+        return ok(JSON.parse(JSON.stringify(rows)));
       }
       if (table === "team_requests") {
         store.team_requests = store.team_requests || [];
@@ -80,6 +87,21 @@
         if (m.team_lead && m.team !== nt && store.members.some(x => x.company_id === a.p_company && x.team === m.team && x.user_id !== m.user_id)) return err("hand over team lead before moving this person");
         if (m.team !== nt) { m.team = nt; m.team_lead = !!nt && !store.members.some(x => x.company_id === a.p_company && x.team === nt && x.team_lead && x !== m); } return ok(null); }
       if (fn === "transfer_team_lead") { const m = store.members.find(x => x.company_id === a.p_company && x.user_id === a.p_new_lead); if (!m || !m.team) return err("that person is not in a team yet"); if (!(adm(a.p_company) || isLead(a.p_company, m.team))) return err("only the team lead, an admin or the owner can hand over team lead"); store.members.filter(x => x.company_id === a.p_company && x.team === m.team).forEach(x => x.team_lead = x.user_id === a.p_new_lead); return ok(null); }
+      store.approvals = store.approvals || [];
+      const isAdmRole = c => ["Owner","Admin"].includes(roleOf(c, uid()));
+      if (fn === "request_action") { const me = meIn(a.p_company);
+        if (a.p_action === "remove_member" && !isAdmRole(a.p_company)) return err("only the owner or an admin can remove people");
+        if (a.p_action === "remove_member" && mustHand(a.p_company, a.p_target)) return err("make someone else team lead before removing this person");
+        if (a.p_action === "remove_site" && !(isAdmRole(a.p_company) || me.team_lead)) return err("only team leads, admins or the owner can ask to remove a site");
+        if (store.approvals.some(x => x.company_id === a.p_company && x.action === a.p_action && x.target === a.p_target && x.status === "pending")) return err("already waiting for approval");
+        const others = store.members.filter(m => m.company_id === a.p_company && ["Owner","Admin"].includes(m.role) && m.user_id !== uid()).length;
+        if (isAdmRole(a.p_company) && !others) { if (a.p_action === "remove_member") store.members = store.members.filter(m => !(m.company_id === a.p_company && m.user_id === a.p_target)); return ok("done"); }
+        const id = crypto.randomUUID(); store.approvals.push({id, company_id: a.p_company, action: a.p_action, target: a.p_target, target_name: a.p_target_name, requested_by: uid(), requested_name: me.name, status: "pending", created_at: new Date().toISOString()}); return ok(id); }
+      if (fn === "decide_action") { const x = store.approvals.find(y => y.id === a.p_id); if (!isAdmRole(x.company_id)) return err("only an admin or the owner can approve"); if (x.requested_by === uid()) return err("someone else must approve your own request");
+        if (!a.p_approve) { x.status = "declined"; return ok("declined"); }
+        if (x.action === "remove_member") { store.members = store.members.filter(m => !(m.company_id === x.company_id && m.user_id === x.target)); x.status = "done"; return ok("done"); }
+        x.status = "approved"; return ok("approved"); }
+      if (fn === "finish_action") { const x = store.approvals.find(y => y.id === a.p_id); if (x && x.status === "approved") x.status = "done"; return ok(null); }
       if (fn === "set_member_role") { const me = store.members.find(m => m.company_id === a.p_company && m.user_id === uid()); if (!me || !["Owner","Admin"].includes(me.role)) return err("only the owner or an admin can change roles"); if (me.role === "Admin" && (["Owner","Admin"].includes(roleOf(a.p_company, a.p_user)) || a.p_role === "Admin")) return err("only the owner can manage admins"); store.members.find(m => m.user_id === a.p_user).role = a.p_role; return ok(null); }
     }
   })};
