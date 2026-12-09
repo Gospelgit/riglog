@@ -658,8 +658,9 @@ async function exportXlsx() {
 // ---------- sample data ----------
 function loadDemo() {
   const mk = (tag, name, type, hours, status) => { const e = {id: uid(), tag, name, type, hours, hoursAt: today(), status: status || "In service", criticality: "High", demo: true}; save("equipment", e, "Sample"); return e; };
-  const eqs = [mk("DE-01", "Diesel Engine No. 1", "Diesel Engine", 3215), mk("MP-01", "Mud Pump No. 1", "Mud Pump", 1840), mk("AC-01", "Air Compressor No. 1", "Air Compressor", 920), mk("CR-01", "Crane", "Crane", 4410), mk("GEN-01", "Generator No. 1", "Generator", 2760)];
-  const back = [[0, 2, 3000], [1, 6, 1000], [2, 1, 0], [3, 0, 0], [4, 10, 2300]];
+  const eqs = [mk("DE-01", "Diesel Engine No. 1", "Diesel Engine", 3215), mk("MP-01", "Mud Pump No. 1", "Mud Pump", 1840), mk("AC-01", "Air Compressor No. 1", "Air Compressor", 920), mk("CR-01", "Crane", "Crane", 4410), mk("GEN-01", "Generator No. 1", "Generator", 2760),
+    mk("TD-01", "Top Drive", "Top Drive", 1460), mk("DW-01", "Drawworks", "Drawworks", 5120), mk("BOP-01", "BOP Stack and Accumulator", "BOP and Well Control", 0), mk("SS-01", "Shale Shaker No. 1", "Shale Shaker", 2210)];
+  const back = [[0, 2, 3000], [1, 6, 1000], [2, 1, 0], [3, 0, 0], [4, 10, 2300], [5, 1, 1300], [6, 3, 4700], [7, 5, 0], [8, 0, 0]];
   eqs.forEach((e, i) => plansFromTemplate(e.id, e.type).forEach(p => { p.demo = true;
     if (p.kind === "days" && p.interval) p.lastDate = addDays(today(), -(p.interval === 1 ? back[i][1] % 2 : p.interval === 7 ? back[i][1] + 2 : Math.round(p.interval * .9)));
     if (p.kind === "hours") p.lastHours = back[i][2] || Math.max(0, e.hours - p.interval + 30);

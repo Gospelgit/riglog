@@ -49,5 +49,89 @@ window.RIGLOG_TEMPLATES = {
   "Fire Extinguishers": [
     ["Weekly","","Location and condition","Check presence, access, pin, seal and gauge.","In place, charged, unobstructed."],
     ["Annual","","Service","Service, refill or hydrostatic test per maker.","Service tag current."]
+  ]  ,
+  "Top Drive": [
+    ["Daily","","Lube oil and hydraulics","Check gearbox oil, hydraulic level, pressures and leaks.","Levels and pressures within OEM range; no leak."],
+    ["Daily","","Pipe handler","Inspect link tilt, IBOP actuator, back-up wrench and grabber dies.","Functions correctly; dies sharp and secure."],
+    ["Daily","","Guide and dolly","Inspect guide rail, dolly rollers and retaining pins.","Secure; no abnormal wear or loose pins."],
+    ["Daily","","Torque and rpm readout","Compare drill floor readout with actual operation.","Readings consistent; alarms working."],
+    ["Weekly","","Dropped object check","Inspect bolts, safety wire, covers and secondary retention.","All secured; nothing loose."],
+    ["Weekly","","IBOP function test","Function test upper and lower IBOP.","Opens and closes fully."],
+    ["Hours","250","250 h service","Grease bearings, wash pipe packing check, filter change per OEM.","Service completed."],
+    ["Hours","1000","1,000 h service","Gearbox oil change, motor and brake inspection per OEM.","No unacceptable wear."],
+    ["Periodic","","Main shaft and load path NDT","Category III/IV inspection of load path per OEM and API RP 8B.","Inspection certificate current."]
+  ],
+  "Drawworks": [
+    ["Daily","","Brakes","Check brake function, band or disc wear, and cooling water.","Brake holds rated load; wear within limits."],
+    ["Daily","","Crown and floor saver","Function test crown-o-matic / anti-collision.","Stops block at set point."],
+    ["Daily","","Chains, clutches and lubrication","Check oil level, chain lube, clutch air and leaks.","Within OEM range; no leak."],
+    ["Daily","","Drill line spooling","Inspect drum spooling and line condition on drum.","Even spooling; no crushing or kinks."],
+    ["Weekly","","Mountings and guards","Inspect skid bolts, guards and drum flanges.","Secure and intact."],
+    ["Hours","500","500 h service","Lubrication, brake adjustment and inspection per OEM.","Service completed."],
+    ["Periodic","","Brake system overhaul","Replace pads/bands and inspect rims or discs per OEM.","Fit for service."]
+  ],
+  "Drill Line": [
+    ["Daily","","Visual inspection","Inspect line at drum, deadline anchor and sheaves for broken wires.","No broken wires beyond limits; no kinks."],
+    ["Daily","","Ton-miles","Record ton-miles since last slip and cut.","Within slip-and-cut programme."],
+    ["Weekly","","Deadline anchor","Inspect anchor, clamp, weight sensor and wire rope clips.","Secure; sensor reading correct."],
+    ["Periodic","","Slip and cut","Slip and cut line per ton-mile programme.","Done and recorded."]
+  ],
+  "Hoisting Equipment": [
+    ["Daily","","Travelling block and hook","Inspect sheaves, hook latch, pins and guards.","No damage; latch works; pins secured."],
+    ["Daily","","Elevators and links","Inspect latch, hinge pins, bore and links for wear and cracks.","Latch locks; wear within limits."],
+    ["Daily","","Slips and tongs","Inspect dies, inserts, hinge pins and safety lines.","Dies sharp; pins and lines secure."],
+    ["Weekly","","Crown block","Inspect crown sheaves, bearings and guards.","Sheaves turn freely; no damage."],
+    ["Periodic","","Category III/IV inspection","Load path inspection per API RP 8B.","Certificate current."]
+  ],
+  "BOP and Well Control": [
+    ["Daily","","Accumulator unit","Check accumulator pressure, manifold pressure, fluid level and pumps.","Pressures within required range; pumps auto-start."],
+    ["Daily","","Control panels","Check remote and driller's panel indications and air supply.","Panels match valve positions."],
+    ["Weekly","","Function test","Function test annular and rams from each panel; record closing times.","All functions close within required time."],
+    ["Weekly","","Choke and kill lines","Inspect choke manifold, valves, gauges and lines.","Valves operate; no leak."],
+    ["Periodic","","Pressure test","Low and high pressure test of BOP and manifold per programme.","Tests pass and are charted."],
+    ["Periodic","","Accumulator drawdown test","Drawdown test per API 53.","Meets minimum pressure."]
+  ],
+  "Shale Shaker": [
+    ["Daily","","Screens","Inspect screens for tears, blinding and seal.","No torn screens; correct mesh in use."],
+    ["Daily","","Vibrator motors","Check motor temperature, noise and mounting bolts.","Normal operation; bolts tight."],
+    ["Daily","","Basket and isolators","Inspect basket, springs or rubber isolators and deck seals.","No cracks; isolators intact."],
+    ["Weekly","","Motor electrical","Inspect cables, glands and earthing (hazardous area).","Intact and certified."],
+    ["Hours","2000","Motor bearings","Grease or replace vibrator motor bearings per OEM.","Service completed."]
+  ],
+  "Solids Control and Degasser": [
+    ["Daily","","Degasser","Check vacuum, discharge line and float valve.","Operating; discharge routed safely."],
+    ["Daily","","Desander and desilter","Check cone discharge, pressure and plugging.","Spray discharge; feed pressure correct."],
+    ["Daily","","Centrifuge","Check vibration, bowl speed and feed.","Within OEM limits."],
+    ["Weekly","","Agitators and mud guns","Inspect gearboxes, shafts and oil level.","No leak or abnormal noise."]
+  ],
+  "Mud Tanks and Trip Tank": [
+    ["Daily","","Trip tank","Check level indicator, pump and alarm.","Readings accurate; alarm working."],
+    ["Daily","","PVT sensors","Check pit volume totaliser and flow-out sensor against tanks.","Readings agree; alarms set."],
+    ["Weekly","","Tanks and gratings","Inspect tank walls, gratings, handrails and valves.","No leak; walkways safe."],
+    ["Periodic","","Clean out","Clean tanks and inspect internal condition.","Clean; no corrosion holes."]
+  ],
+  "Mud Motor": [
+    ["Daily","","Run hours","Record circulating and drilling hours against motor limit.","Within rated life."],
+    ["Daily","","Surface test","Surface function test before running in hole.","Rotates freely; pressure drop normal."],
+    ["Daily","","Bit-to-bend and AKO","Confirm bend setting and record after each run.","Setting matches plan."],
+    ["Periodic","","Redress","Send for redress after run or at hour limit.","Redress report received."]
+  ],
+  "MWD Tool": [
+    ["Daily","","Surface system","Check transducer, decoder, depth tracking and rig floor display.","Pulses decoded; depth correct."],
+    ["Daily","","Survey QC","Check survey gravity, magnetic field and dip against reference.","Surveys pass QC limits."],
+    ["Daily","","Battery and circulating hours","Record battery use and circulating hours.","Within tool limits."],
+    ["Periodic","","Shop service","Return for calibration and service per vendor schedule.","Calibration certificate current."]
+  ],
+  "Drill String": [
+    ["Daily","","Connections","Inspect pin, box and shoulders when making up; dope correctly.","No galling or damage."],
+    ["Daily","","Rotating hours","Record rotating hours and footage per string component.","Tracked against inspection plan."],
+    ["Weekly","","Jars and subs","Record jar hours and inspect crossover subs and float valves.","Within limits."],
+    ["Periodic","","DS-1 inspection","Inspect drill pipe, HWDP and collars per DS-1 / API RP 7G-2.","Inspection report current."]
+  ],
+  "Power System (SCR/VFD)": [
+    ["Daily","","Control house","Check air conditioning, alarms and earth fault indication.","Room cool; no active alarm."],
+    ["Daily","","Load sharing","Check generator load sharing and power limit.","Balanced; within limits."],
+    ["Weekly","","Cabinets","Inspect filters, cable terminations and cooling fans.","Clean and secure."],
+    ["Periodic","","Thermal scan and protection test","Thermal imaging and protection relay testing.","No hot spots; relays trip correctly."]
   ]
 };
