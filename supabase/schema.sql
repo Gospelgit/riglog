@@ -24,7 +24,7 @@ create table if not exists public.members (
 -- One row per app record (equipment, plans, records, workorders, ptws, templates).
 create table if not exists public.records (
   company_id uuid not null references public.companies(id) on delete cascade,
-  kind       text not null check (kind in ('equipment','plans','records','workorders','ptws','templates','departments','crew','certificates','reports','hazards')),
+  kind       text not null check (kind in ('equipment','plans','records','workorders','ptws','templates','departments','crew','certificates','reports','hazards','sites')),
   id         text not null check (length(id) between 1 and 64),
   data       jsonb not null,
   updated_at bigint not null,            -- device time (ms) of the last edit, for last-write-wins

@@ -13,8 +13,8 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (company name)";
-const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards"];
+const APP_VERSION = "9 Dec 2026 (sites)";
+const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem("riglog:" + k, JSON.stringify(v)); } catch {} };
@@ -36,9 +36,38 @@ function effFilter() {
   return deptFilter === "all" || S.departments[deptFilter] ? deptFilter : "all";
 }
 const showDrilling = () => { if (!depts().length) return true; const f = effFilter(); return f === "all" ? depts().some(d => teamDrills(d.id)) : teamDrills(f); };
-const inDept = e => { const f = effFilter(); return f === "all" || (e && e.dept === f); };
+const inDept0 = e => { const f = effFilter(); return f === "all" || (e && e.dept === f); };
+// Sites: where a team works. A rig, base, yard, workshop, plant, field or vessel, named by the team.
+// Companies without rigs just use other site types, or none at all. A site with no team is shared.
+const SITE_TYPES = ["Rig", "Base / yard", "Workshop", "Plant / facility", "Field / well site", "Vessel / barge", "Office", "Other"];
+let siteFilter = lsGet("siteFilter", "all");
+const allSites = () => list("sites").sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
+const visibleSites = () => { const f = effFilter(); return allSites().filter(x => f === "all" || !x.team || x.team === f); };
+const siteName = id => (S.sites[id] || {}).name || "";
+const effSite = () => siteFilter !== "all" && visibleSites().some(x => x.id === siteFilter) ? siteFilter : "all";
+const inSite = e => effSite() === "all" || (e && e.site === effSite());
+const inDept = e => inDept0(e) && inSite(e);
+const canManageSites = () => !sb || isAdmin() || (acct && acct.teamLead);
+const sitePicker = () => visibleSites().length ? `<select id="siteSel" aria-label="Site" style="max-width:200px"><option value="all">All sites</option>${visibleSites().map(x => `<option value="${esc(x.id)}" ${x.id === effSite() ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : "";
+const siteOpts = cur => `<option value="">No site</option>` + visibleSites().concat(cur && S.sites[cur] && !visibleSites().some(x => x.id === cur) ? [S.sites[cur]] : []).map(x => `<option value="${esc(x.id)}" ${x.id === cur ? "selected" : ""}>${esc(x.name)} (${esc(x.type)})</option>`).join("");
+function siteForm(x) {
+  const isNew = !x; x = x || {id: uid(), name: "", type: "Rig", team: isAdmin() || !sb ? "" : myTeam()};
+  const n = list("equipment").filter(e => e.site === x.id).length;
+  open(head(isNew ? "New site" : "Site: " + x.name) + `<p class="small mut">A site is wherever your team works: a rig, base, yard, workshop, plant, field or vessel. Name it the way your crew says it.</p>
+  <div class="grid g2"><div class="f"><label for="s_name">Name</label><input type="text" id="s_name" value="${esc(x.name)}" placeholder="e.g. Rig 1, Onne base, Eleme yard"></div>
+  <div class="f"><label for="s_type">Type</label>${sel("s_type", SITE_TYPES, x.type)}</div>
+  <div class="f"><label for="s_team">Team</label><select id="s_team"><option value="">Shared by all teams</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === x.team ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
+  <div class="row"><button class="btn p" data-act="saveSite" data-id="${esc(x.id)}">Save site</button>${isNew ? "" : `<button class="btn d" data-act="delSite" data-id="${esc(x.id)}">Remove site</button>`}</div>
+  ${isNew ? "" : `<p class="small mut">${n} equipment at this site. Removing the site keeps the equipment; it just has no site.</p>`}`);
+}
+function saveSite(id) {
+  const name = val("s_name"); if (!name) return toast("Type the site name");
+  if (allSites().some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) return toast("A site with that name already exists");
+  const x = Object.assign(S.sites[id] || {id}, {name, type: val("s_type"), team: val("s_team")});
+  save("sites", x, S.sites[id] ? "Edited" : "Created"); close(); toast("Site saved");
+}
 const eqInDept = id => inDept(S.equipment[id]);
-const deptPicker = () => depts().length && canSeeAll() ? `<select id="deptSel" aria-label="Department" style="max-width:220px"><option value="all">All departments</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === effFilter() ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>` : (myTeam() && S.departments[myTeam()] ? `<span class="pill b">${esc(S.departments[myTeam()].name)}</span>` : "");
+const deptPicker = () => sitePicker() + (depts().length && canSeeAll() ? `<select id="deptSel" aria-label="Department" style="max-width:220px"><option value="all">All departments</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === effFilter() ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>` : (myTeam() && S.departments[myTeam()] ? `<span class="pill b">${esc(S.departments[myTeam()].name)}</span>` : ""));
 const ROLES = ["Technician", "Supervisor", "Rig Manager", "HSE Officer", "Company Man"];
 const CODES = [["S","Satisfactory"],["M","Monitor"],["D","Defect"],["CA","Corrective action"],["OOS","Out of service"],["NA","N/A"]];
 const EQ_STATUS = ["In service", "Standby", "Under maintenance", "Out of service", "Decommissioned"];
@@ -461,9 +490,9 @@ function vEquip() {
   if (query) es = es.filter(e => (e.tag + e.name + e.type).toLowerCase().includes(query.toLowerCase()));
   const stc = s => s === "In service" ? "g" : s === "Out of service" ? "r" : s === "Under maintenance" ? "a" : "n";
   return `<h2>Equipment</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newEq">Add equipment</button><button class="btn" data-act="setup">Add suggested equipment</button>${deptPicker()}<input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:260px"></div>
-  ${es.length ? `<div class="scroll"><table class="stack"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Department</th><th>Status</th><th class="n">Hours</th><th>Next due</th></tr></thead><tbody>
+  ${es.length ? `<div class="scroll"><table class="stack"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Site</th><th>Department</th><th>Status</th><th class="n">Hours</th><th>Next due</th></tr></thead><tbody>
   ${es.map(e => { const ps = list("plans").filter(p => p.equipmentId === e.id).map(due).sort((a, b) => a.sort - b.sort)[0];
-    return `<tr data-eq="${esc(e.id)}" style="cursor:pointer"><td><b>${esc(e.tag)}</b></td><td>${esc(e.name)}${e.demo ? ' <span class="pill n">sample</span>' : ""}</td><td>${esc(e.type)}</td><td>${esc(deptName(e.dept))}</td><td><span class="pill ${stc(e.status)}">${esc(e.status)}</span></td><td class="n">${esc((e.hours || 0).toLocaleString())}</td><td>${ps ? `<span class="pill ${pillOf(ps.st)}">${esc(ps.label)}</span>` : ""}</td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty">No equipment yet.</div>`}`;
+    return `<tr data-eq="${esc(e.id)}" style="cursor:pointer"><td><b>${esc(e.tag)}</b></td><td>${esc(e.name)}${e.demo ? ' <span class="pill n">sample</span>' : ""}</td><td>${esc(e.type)}</td><td>${esc(siteName(e.site))}</td><td>${esc(deptName(e.dept))}</td><td><span class="pill ${stc(e.status)}">${esc(e.status)}</span></td><td class="n">${esc((e.hours || 0).toLocaleString())}</td><td>${ps ? `<span class="pill ${pillOf(ps.st)}">${esc(ps.label)}</span>` : ""}</td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty">No equipment yet.</div>`}`;
 }
 function vWork() {
   let ws = list("workorders").sort((a, b) => (b.no || "").localeCompare(a.no || ""));
@@ -499,6 +528,9 @@ function vMore() {
       <div class="row"><select id="leadTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="giveLead">Hand over</button></div></details>` : ""}</div>` : ""}
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   ${sb ? "" : `<div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div>`}<button class="btn p" data-act="saveMe">Save</button></div>
+  <div class="card"><h3 style="margin-top:0">Sites</h3><p class="small mut">Rigs, bases, yards, workshops or plants your teams work at. Optional: skip this if you work from one place.</p>
+  ${allSites().length ? `<div class="list" style="margin-bottom:10px">${allSites().map(x => `<div class="item n" ${canManageSites() ? `data-site="${esc(x.id)}" style="cursor:pointer"` : ""}><div><div class="t">${esc(x.name)}</div><div class="m">${esc(x.type)} · ${x.team ? esc(deptName(x.team)) : "shared"} · ${list("equipment").filter(e => e.site === x.id).length} equipment</div></div></div>`).join("")}</div>` : ""}
+  ${canManageSites() ? `<button class="btn" data-act="newSite">Add a site</button>` : `<p class="small mut">Team leads and admins can add sites.</p>`}</div>
   <div class="card"><h3 style="margin-top:0">Departments</h3><p class="small mut">${depts().length ? depts().map(d => `${esc(d.name)} (${list("equipment").filter(x => x.dept === d.id).length})`).join(" · ") : "No departments yet."}</p>
   <button class="btn" data-act="setup">Manage departments and equipment</button></div>
   <div class="card"><h3 style="margin-top:0">Export</h3><p class="small mut">Everything as one Excel workbook (equipment, schedule, work orders, permits, inspection records).</p><div class="row"><button class="btn" data-act="xlsx">Excel workbook</button><button class="btn" data-act="backup">Backup (JSON)</button><button class="btn" data-act="restore">Restore backup</button></div></div>
@@ -549,7 +581,8 @@ function eqForm(e) {
   <div class="f"><label for="e_make">Manufacturer / model</label><input type="text" id="e_make" value="${esc(e.make)}"></div>
   <div class="f"><label for="e_serial">Serial no.</label><input type="text" id="e_serial" value="${esc(e.serial)}"></div>
   <div class="f"><label for="e_cert">Certification due</label><input type="date" id="e_cert" value="${esc(e.certDue)}"></div>
-  <div class="f"><label for="e_loc">Location</label><input type="text" id="e_loc" value="${esc(e.location)}"></div>
+  <div class="f"><label for="e_site">Site</label><select id="e_site">${siteOpts(e.site || (isNew && effSite() !== "all" ? effSite() : ""))}</select></div>
+  <div class="f"><label for="e_loc">Position at site (optional)</label><input type="text" id="e_loc" value="${esc(e.location)}" placeholder="e.g. pump house, sub-base"></div>
   <div class="f"><label for="e_insvc">In service since (optional)</label><input type="date" id="e_insvc" value="${esc(e.inService)}"></div>
   <div class="f"><label for="e_ohh">Hours at last overhaul (optional)</label><input type="number" id="e_ohh" value="${esc(e.overhaulHours ?? "")}" inputmode="numeric"></div>
   <div class="f"><label for="e_dept">Department</label><select id="e_dept"><option value="">None</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === (e.dept || (isNew ? (effFilter() !== "all" ? effFilter() : myTeam()) : "")) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
@@ -625,16 +658,17 @@ function readPTW(p) {
 }
 
 // ---------- actions ----------
-document.addEventListener("change", e => { if (e.target.id === "deptSel") { deptFilter = e.target.value; lsSet("deptFilter", deptFilter); render(); } });
+document.addEventListener("change", e => { if (e.target.id === "siteSel") { siteFilter = e.target.value; lsSet("siteFilter", siteFilter); return render(); } if (e.target.id === "deptSel") { deptFilter = e.target.value; lsSet("deptFilter", deptFilter); render(); } });
 document.addEventListener("input", e => { if (e.target.id === "q") { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-haz],[data-rpt],[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
+  const t = e.target.closest("[data-site],[data-haz],[data-rpt],[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
   if (!t) { if (e.target.id === "sheet") close(); return; }
   if (t.dataset.c) { const box = t.parentElement; box.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === t)); return; }
   if (t.dataset.clear) { const p = pads[t.dataset.clear]; p.c.getContext("2d").clearRect(0, 0, p.c.width, p.c.height); p.used = false; return; }
   if (t.dataset.sign) return sign(t.dataset.sign);
   if (t.dataset.rpt) return rptForm(S.reports[t.dataset.rpt]);
   if (t.dataset.haz) return hazForm(S.hazards[t.dataset.haz]);
+  if (t.dataset.site) return siteForm(S.sites[t.dataset.site]);
   if (t.dataset.sf) { vSched.f = t.dataset.sf; return render(); }
   if (t.dataset.wm) { woMode = t.dataset.wm; return render(); }
   const a = t.dataset.act;
@@ -652,6 +686,11 @@ document.addEventListener("click", async e => {
     case "setup": return setupSheet(t.dataset.dept || "");
     case "newRpt": return rptForm(null);
     case "newHaz": return hazForm(null);
+    case "newSite": return siteForm(null);
+    case "saveSite": return saveSite(id);
+    case "delSite": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove"; return; }
+      list("equipment").filter(e => e.site === id).forEach(e => { e.site = ""; save("equipment", e, "Site removed"); }); remove("sites", id);
+      if (siteFilter === id) { siteFilter = "all"; lsSet("siteFilter", siteFilter); } close(); return toast("Site removed"); }
     case "saveHaz": return saveHaz(id);
     case "delHaz": if (t.dataset.sure) { remove("hazards", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
     case "pickTeam": pickTeamId = pickTeamId === id ? "" : id; render(); { const c = $("#tmCode"); if (c) c.focus(); } return;
@@ -725,7 +764,7 @@ document.addEventListener("click", async e => {
     case "saveEq": {
       const tag = val("e_tag"), name = val("e_name"); if (!tag || !name) return toast("Equipment ID and name are needed");
       const isNew = !!t.dataset.new, cur = S.equipment[id] || {id};
-      const eq = Object.assign(cur, {tag, name, status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc"), dept: val("e_dept"), inService: val("e_insvc"), overhaulHours: num(val("e_ohh"))});
+      const eq = Object.assign(cur, {tag, name, status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc"), site: val("e_site"), dept: val("e_dept"), inService: val("e_insvc"), overhaulHours: num(val("e_ohh"))});
       if (isNew) { eq.type = val("e_type"); save("equipment", eq, "Added"); plansFromTemplate(eq.id, eq.type).forEach(p => { p.lastDate = today(); p.lastHours = eq.hours; p.baseline = true; save("plans", p); }); toast("Added with its maintenance tasks"); }
       else save("equipment", eq, "Edited");
       return close();
@@ -870,7 +909,8 @@ async function pdfPTW(p) {
 async function exportXlsx() {
   try { await loadLib(XLSX_SRC, () => window.XLSX); } catch { return toast("Excel export needs one-time internet to load"); }
   const X = window.XLSX, wb = X.utils.book_new(), add = (n, rows) => X.utils.book_append_sheet(wb, X.utils.json_to_sheet(rows.length ? rows : [{}]), n);
-  add("Equipment", list("equipment").map(e => ({"Equipment ID": e.tag, Name: e.name, Type: e.type, Status: e.status, Criticality: e.criticality, "Current hours": e.hours, "Hours updated": e.hoursAt, "Make / model": e.make, "Serial no.": e.serial, Location: e.location, "Certification due": e.certDue})));
+  add("Equipment", list("equipment").map(e => ({"Equipment ID": e.tag, Name: e.name, Type: e.type, Status: e.status, Criticality: e.criticality, "Current hours": e.hours, "Hours updated": e.hoursAt, "Make / model": e.make, "Serial no.": e.serial, Site: siteName(e.site), Department: deptName(e.dept), Position: e.location, "Certification due": e.certDue})));
+  add("Sites", allSites().map(x => ({Site: x.name, Type: x.type, Team: x.team ? deptName(x.team) : "Shared", Equipment: list("equipment").filter(e => e.site === x.id).length})));
   add("Schedule", list("plans").map(p => { const d = due(p); return {"Equipment": eqName(p.equipmentId), Task: p.title, "Interval type": p.kind, Interval: p.interval, "Last done (date)": p.lastDate, "Last done (hours)": p.lastHours, "Next due": d.next || "", Status: d.label, "PTW required": p.ptwRequired ? "Yes" : "No"}; }));
   add("Work orders", list("workorders").map(w => ({"WO no.": w.no, Date: w.date, Equipment: eqName(w.equipmentId), Type: w.type, Description: w.description, "PTW no.": w.ptwNo, Priority: w.priority, Status: w.status, Result: w.result, "Assigned to": w.assignee, Findings: w.findings, "Corrective action": w.corrective, Parts: w.parts, "Labour h": w.labour, "Downtime h": w.downtime, Completed: w.completed})));
   add("Permits", list("ptws").map(p => ({"PTW no.": p.no, Date: p.date, Types: (p.types || []).join(", "), Equipment: eqName(p.equipmentId), Location: p.location, Description: p.description, Status: p.status, "Valid from": p.validFrom, "Valid to": p.validTo, "Performing": p.sig.perf?.name, "Issued by": p.sig.iss?.name, "Approved by": p.sig.appr?.name, Closed: p.closedAt})));
@@ -992,7 +1032,7 @@ function rptForm(r) {
   const n = (id, label, v, unit) => `<div class="f"><label for="${id}">${esc(label)}${unit ? ` <span class="small mut">(${esc(unit)})</span>` : ""}</label><input type="number" step="any" inputmode="decimal" id="${id}" value="${esc(v ?? "")}"></div>`;
   const tx = (id, label, v, ph) => `<div class="f"><label for="${id}">${esc(label)}</label><input type="text" id="${id}" value="${esc(v ?? "")}" placeholder="${esc(ph || "")}"></div>`;
   open(head(isNew ? "New shift report" : "Shift report " + fmtD(r.date)) + `
-  <div class="grid g2">${tx("d_well", "Well", r.well, "e.g. UTA-64")}${tx("d_field", "Field", r.field ?? (r.well ? fieldOf(r.well) : ""), "Wells in the same field share hazard warnings")}${tx("d_rig", "Rig", r.rig)}
+  <div class="grid g2">${tx("d_well", "Well", r.well, "e.g. UTA-64")}${tx("d_field", "Field", r.field ?? (r.well ? fieldOf(r.well) : ""), "Wells in the same field share hazard warnings")}<div class="f"><label for="d_rig">Rig</label><input type="text" id="d_rig" value="${esc(r.rig ?? "")}" list="rigList" placeholder="Pick or type"><datalist id="rigList">${allSites().filter(x => x.type === "Rig").map(x => `<option value="${esc(x.name)}">`).join("")}</datalist></div>
   <div class="f"><label for="d_date">Date</label><input type="date" id="d_date" value="${esc(r.date)}"></div>${n("d_start", "Shift start", r.startHr, "hour, 0–23")}
   ${n("d_hours", "Shift length", r.hours, "h")}${tx("d_sec", "Hole section", r.section, "e.g. 8-1/2\"")}</div>
   <h3>Depth and drilling time</h3><div class="grid g2">${n("d_from", "Depth from", r.depthFrom, "ft")}${n("d_to", "Depth to", r.depthTo, "ft")}${n("d_dh", "Drilling hours (on bottom)", r.drillHrs, "h")}<div class="f"><label>ROP</label><div id="d_rop" class="small mut" style="padding:12px 0">Fill depths and drilling hours</div></div></div>
@@ -1009,7 +1049,7 @@ function saveRpt(id) {
   if (!well) return toast("Enter the well name");
   if (from == null || to == null) return toast("Enter depth from and to");
   if (to < from) return toast("Depth to is less than depth from");
-  const g = i => num(val(i)), r = Object.assign(S.reports[id] || {id}, {well, field: val("d_field"), rig: val("d_rig"), date: val("d_date") || today(), startHr: Math.max(0, Math.min(23, g("d_start") ?? 0)), hours: g("d_hours"), section: val("d_sec"),
+  const g = i => num(val(i)), r = Object.assign(S.reports[id] || {id}, {well, field: val("d_field"), rig: val("d_rig"), site: (allSites().find(x => x.name.toLowerCase() === val("d_rig").toLowerCase()) || {}).id || "", date: val("d_date") || today(), startHr: Math.max(0, Math.min(23, g("d_start") ?? 0)), hours: g("d_hours"), section: val("d_sec"),
     depthFrom: from, depthTo: to, drillHrs: g("d_dh"), wob: g("d_wob"), rpm: g("d_rpm"), flow: g("d_flow"), spp: g("d_spp"), torqueOn: g("d_tqon"), torqueOff: g("d_tqoff"),
     pickUp: g("d_pu"), slackOff: g("d_so"), rotWt: g("d_rot"), mwIn: g("d_mwi"), mwOut: g("d_mwo"), lossBph: g("d_loss"), bgGas: g("d_bg"), maxGas: g("d_mg"), lith: val("d_lith"), remarks: val("d_rem"), by: me.name, dept: (S.reports[id] || {}).dept || myTeam()});
   save("reports", r, S.reports[id] ? "Edited" : "Logged"); drillWell = well; lsSet("drillWell", drillWell);
@@ -1038,7 +1078,8 @@ function setupSheet(focusDept) {
         <div class="f"><label>Checklist to use</label><select class="xtype">${typeOpts}</select></div>
         <div class="f"><label>How many</label><input type="number" class="xqty" min="1" max="20" value="1"></div>
         <div class="f" style="align-self:end"><button class="btn" data-act="xAdd" data-dept="${esc(name)}">+ Add</button></div></div></details></div>`; };
-  open(head("Departments and equipment") + `<p class="small mut">Tick the equipment your team has and set how many. Use "+ Add other equipment" for anything not listed. Each item gets its own maintenance tasks, and you can rename, remove or add equipment any time.</p>
+  const vs = visibleSites();
+  open(head("Departments and equipment") + `${vs.length ? `<div class="f"><label for="setupSite">Site for the equipment you add</label><select id="setupSite">${siteOpts(effSite() !== "all" ? effSite() : "")}</select></div>` : ""}<p class="small mut">Tick the equipment your team has and set how many. Use "+ Add other equipment" for anything not listed. Each item gets its own maintenance tasks, and you can rename, remove or add equipment any time.</p>
     ${names.map(card).join("")}
     <div class="card" style="margin-bottom:10px"><h3 style="margin-top:0">Add a department</h3>
     <div class="row"><input type="text" id="newDept" placeholder="e.g. Well Testing" style="flex:1"><button class="btn" data-act="addDept">Add department</button></div>
@@ -1056,14 +1097,14 @@ function setupAddExtra(btn) {
 }
 document.addEventListener("change", e => { if (e.target.name === "seq" && e.target.checked) { const dc = e.target.closest(".card").querySelector('input[name="sdept"]'); if (dc) dc.checked = true; } });
 function setupApply() {
-  const PRE = window.RIGLOG_PREFIX || {};
+  const PRE = window.RIGLOG_PREFIX || {}, setupSite = $("#setupSite") ? $("#setupSite").value : "";
   let nEq = 0, nDept = 0;
   const addEq = (d, tp, label, q) => {
     const pre = (label ? "" : PRE[tp]) || (label || tp).split(/\s+/).map(w => w[0] || "").join("").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "EQ";
     for (let k = 0; k < q; k++) {
       const used = new Set(list("equipment").map(x => x.tag)); let i = 1; while (used.has(pre + "-" + String(i).padStart(2, "0"))) i++;
       const tag = pre + "-" + String(i).padStart(2, "0"), base = label || tp;
-      const eq = {id: uid(), tag, name: q > 1 || list("equipment").some(x => x.name === base) ? `${base} No. ${i}` : base, type: tp || "Other", status: "In service", criticality: "Medium", hours: 0, hoursAt: today(), dept: d.id};
+      const eq = {id: uid(), tag, name: q > 1 || list("equipment").some(x => x.name === base) ? `${base} No. ${i}` : base, type: tp || "Other", status: "In service", criticality: "Medium", hours: 0, hoursAt: today(), dept: d.id, site: setupSite};
       save("equipment", eq, "Added from setup");
       if (tp) plansFromTemplate(eq.id, tp).forEach(p => { p.lastDate = today(); p.lastHours = 0; p.baseline = true; save("plans", p); });
       nEq++;
@@ -1084,7 +1125,8 @@ function setupApply() {
 
 // ---------- sample data ----------
 function loadDemo() {
-  const mk = (tag, name, type, hours, status) => { const e = {id: uid(), tag, name, type, hours, hoursAt: today(), status: status || "In service", criticality: "High", demo: true, dept: effFilter() !== "all" ? effFilter() : myTeam()}; save("equipment", e, "Sample"); return e; };
+  let rig = allSites().find(x => x.name === "Rig 1"); if (!rig) { rig = {id: uid(), name: "Rig 1", type: "Rig", team: "", demo: true}; save("sites", rig, "Sample"); }
+  const mk = (tag, name, type, hours, status) => { const e = {id: uid(), tag, name, type, hours, hoursAt: today(), status: status || "In service", criticality: "High", demo: true, dept: effFilter() !== "all" ? effFilter() : myTeam(), site: rig.id}; save("equipment", e, "Sample"); return e; };
   const eqs = [mk("DE-01", "Diesel Engine No. 1", "Diesel Engine", 3215), mk("MP-01", "Mud Pump No. 1", "Mud Pump", 1840), mk("AC-01", "Air Compressor No. 1", "Air Compressor", 920), mk("CR-01", "Crane", "Crane", 4410), mk("GEN-01", "Generator No. 1", "Generator", 2760),
     mk("TD-01", "Top Drive", "Top Drive", 1460), mk("DW-01", "Drawworks", "Drawworks", 5120), mk("BOP-01", "BOP Stack and Accumulator", "BOP and Well Control", 0), mk("SS-01", "Shale Shaker No. 1", "Shale Shaker", 2210)];
   const back = [[0, 2, 3000], [1, 6, 1000], [2, 1, 0], [3, 0, 0], [4, 10, 2300], [5, 1, 1300], [6, 3, 4700], [7, 5, 0], [8, 0, 0]];
