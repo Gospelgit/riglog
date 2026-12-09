@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (lead rules)";
+const APP_VERSION = "9 Dec 2026 (company name)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -193,7 +193,7 @@ function linkCompany(next) {
   }
   lsSet("deviceCompany", acct.companyId);
   if (acct.name) { me = {name: acct.name, role: ["Owner", "Admin"].includes(acct.role) ? (me.role || "Rig Manager") : acct.role}; lsSet("me", me); }
-  if (!site && acct.companyName) { site = acct.companyName; lsSet("site", site); }
+  if (acct.companyName) { site = acct.companyName; lsSet("site", site); }   // the header always shows the company name set by the owner
 }
 function wipeLocal() {
   TYPES.forEach(t => { Object.keys(S[t]).forEach(id => idbDel(t + "/" + id)); S[t] = {}; });
@@ -498,7 +498,7 @@ function vMore() {
     ${acct.teamLead ? `<details ${openHandover ? "open" : ""} id="handoverBox"><summary class="small"><b>Hand over team lead</b></summary><p class="small mut">A team always has a lead. Choose who takes over; you stay in the team as a member.</p>
       <div class="row"><select id="leadTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="giveLead">Hand over</button></div></details>` : ""}</div>` : ""}
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
-  <div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div><button class="btn p" data-act="saveMe">Save</button></div>
+  ${sb ? "" : `<div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div>`}<button class="btn p" data-act="saveMe">Save</button></div>
   <div class="card"><h3 style="margin-top:0">Departments</h3><p class="small mut">${depts().length ? depts().map(d => `${esc(d.name)} (${list("equipment").filter(x => x.dept === d.id).length})`).join(" · ") : "No departments yet."}</p>
   <button class="btn" data-act="setup">Manage departments and equipment</button></div>
   <div class="card"><h3 style="margin-top:0">Export</h3><p class="small mut">Everything as one Excel workbook (equipment, schedule, work orders, permits, inspection records).</p><div class="row"><button class="btn" data-act="xlsx">Excel workbook</button><button class="btn" data-act="backup">Backup (JSON)</button><button class="btn" data-act="restore">Restore backup</button></div></div>
@@ -690,7 +690,7 @@ document.addEventListener("click", async e => {
       remove("departments", id); if (deptFilter === id) { deptFilter = "all"; lsSet("deptFilter", deptFilter); } return setupSheet(""); }
     case "newWO": return woForm(null);
     case "newPTW": return ptwForm(null, t.dataset.eq);
-    case "saveMe": me = {name: val("meName"), role: val("meRole")}; site = val("siteIn"); lsSet("me", me); lsSet("site", site);
+    case "saveMe": me = {name: val("meName"), role: val("meRole")}; if ($("#siteIn")) { site = val("siteIn"); lsSet("site", site); } lsSet("me", me);
       if (sb && acct && acct.companyId && online()) { sb.from("members").update({name: me.name}).eq("company_id", acct.companyId).eq("user_id", acct.userId).then(() => {}); acct.name = me.name; lsSet("acct", acct); }
       toast("Saved"); return render();
     case "auSignin": return authAction("signin");
