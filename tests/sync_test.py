@@ -53,7 +53,8 @@ with sync_playwright() as p:
     cb,B=newpage(b); B.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); B.goto(U); B.wait_for_timeout(600)
     B.fill("#auEmail","tech@co.ng"); B.fill("#auPw","longpassword2"); B.click("[data-act=auSignup]"); B.wait_for_timeout(400)
     B.fill("#coCode","WRONG123"); B.fill("#coMe","Emeka"); B.click("[data-act=coJoin]"); B.wait_for_timeout(300); print("bad code:", B.inner_text("#auMsg"))
-    B.fill("#coCode",code.lower()); B.click("[data-act=coJoin]"); B.wait_for_timeout(1200); pick(B)
+    B.fill("#coCode",code.lower()); B.click("[data-act=coJoin]"); B.wait_for_timeout(1200)
+    tcode=B.evaluate("window.__SB.team_codes[0].code"); B.click("[data-act=pickTeam]"); B.fill("#tmCode",tcode); B.click("[data-act=joinTeamCode]"); B.wait_for_timeout(800)
     nEqA=A.evaluate("Object.keys(window.__SB.records).length"); 
     print("B equipment rows:", B.locator("tbody tr").count() if False else "", "| B sync:", B.inner_text("#sync"))
     B.goto(U+"#equipment"); B.wait_for_timeout(600); print("B sees equipment:", B.locator("tr[data-eq]").count())

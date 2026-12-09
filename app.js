@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (add equipment, admin)";
+const APP_VERSION = "9 Dec 2026 (admins)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -27,7 +27,8 @@ const deptName = id => (S.departments[id] || {}).name || "";
 // rig/company managers can switch to any team or all teams. Teams that log drilling get the Drilling tab.
 const myTeam = () => (acct && acct.team) || "";
 let pickOpen = false, pickTeamId = "";   // team picker opened from More to change team; team chosen to join
-const canSeeAll = () => !sb || !acct || ["Owner", "Rig Manager", "Company Man"].includes(acct.role);
+const isAdmin = () => !!acct && ["Owner", "Admin"].includes(acct.role);
+const canSeeAll = () => !sb || !acct || ["Owner", "Admin", "Rig Manager", "Company Man"].includes(acct.role);
 const isDrillName = n => /drill/i.test(n || "");
 const teamDrills = id => { const d = S.departments[id]; return !!(d && (d.drilling ?? isDrillName(d.name))); };
 function effFilter() {
@@ -191,7 +192,7 @@ function linkCompany(next) {
     lsSet("outbox", outbox);
   }
   lsSet("deviceCompany", acct.companyId);
-  if (acct.name) { me = {name: acct.name, role: acct.role === "Owner" ? (me.role || "Rig Manager") : acct.role}; lsSet("me", me); }
+  if (acct.name) { me = {name: acct.name, role: ["Owner", "Admin"].includes(acct.role) ? (me.role || "Rig Manager") : acct.role}; lsSet("me", me); }
   if (!site && acct.companyName) { site = acct.companyName; lsSet("site", site); }
 }
 function wipeLocal() {
@@ -199,7 +200,7 @@ function wipeLocal() {
   outbox = []; lsSet("outbox", outbox); pullCursor = "1970-01-01T00:00:00Z"; lsSet("pullCursor", pullCursor);
   lsSet("deviceCompany", null); deptFilter = "all"; lsSet("deptFilter", deptFilter); site = ""; lsSet("site", site);
 }
-const needsTeam = () => sb && acct && acct.companyId && (pickOpen || (!myTeam() && !lsGet("ownerNoTeam", false))) && (dbReady || !online());
+const needsTeam = () => sb && acct && acct.companyId && (pickOpen || (!myTeam() && !lsGet("ownerNoTeam", false) && acct.role !== "Admin")) && (dbReady || !online());
 async function teamRpc(fn, args, okMsg) {
   if (!online()) { toast("Joining a team needs signal"); return null; }
   const r = await sb.rpc(fn, Object.assign({p_company: acct.companyId}, args));
@@ -227,9 +228,9 @@ function vTeamPick() {
 }
 // Join requests for team leads (their team) and the owner (all teams).
 async function loadRequests() {
-  const box = $("#reqBox"); if (!box || !sb || !online() || !(acct.teamLead || acct.role === "Owner")) return;
+  const box = $("#reqBox"); if (!box || !sb || !online() || !(acct.teamLead || isAdmin())) return;
   let q = sb.from("team_requests").select("id,team,name,message,created_at").eq("company_id", acct.companyId).eq("status", "pending");
-  if (acct.role !== "Owner") q = q.eq("team", acct.team);
+  if (!isAdmin()) q = q.eq("team", acct.team);
   const {data, error} = await q; if (error || !data.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">Join requests</h3><div class="list">${data.map(r => `<div class="item a"><div><div class="t">${esc(r.name || "Someone")} → ${esc((S.departments[r.team] || {}).name || "team")}</div><div class="m">${esc(r.message || "No message")}</div></div><div class="end"><button class="btn s p" data-act="reqYes" data-id="${esc(r.id)}">Approve</button> <button class="btn s" data-act="reqNo" data-id="${esc(r.id)}">Decline</button></div></div>`).join("")}</div></div>`;
 }
@@ -238,6 +239,8 @@ async function loadTeamCode() {
   const r = await sb.rpc("team_code", {p_company: acct.companyId, p_team: acct.team}); el.textContent = r.error ? "(not available)" : r.data;
 }
 const needsAccount = () => sb && (!acct || !acct.companyId);
+const FREE_MAIL = ["gmail.com","googlemail.com","yahoo.com","yahoo.co.uk","ymail.com","rocketmail.com","outlook.com","hotmail.com","hotmail.co.uk","live.com","msn.com","icloud.com","me.com","mac.com","aol.com","proton.me","protonmail.com","gmx.com","gmx.net","mail.com","zoho.com","zohomail.com","yandex.com","yandex.ru","tutanota.com","hey.com","fastmail.com","qq.com","163.com"];
+const freeEmail = e => !e || !e.includes("@") || FREE_MAIL.includes(e.split("@")[1].toLowerCase());
 async function authAction(kind) {
   const email = val("auEmail"), pw = val("auPw"), msg = $(kind === "create" ? "#auMsg2" : "#auMsg");
   const say = m => { if (msg) msg.textContent = m; };
@@ -255,9 +258,10 @@ async function authAction(kind) {
       if (kind === "create" && val("coName").length < 2) return say("Enter your company name.");
       if (kind === "join" && !val("coCode")) return say("Enter the join code.");
       say("Working…");
+      if (kind === "create" && freeEmail(acct && acct.email)) return say("Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code.");
       const r = kind === "create" ? await sb.rpc("create_company", {p_name: val("coName"), p_member_name: name})
                                   : await sb.rpc("join_company", {p_code: val("coCode"), p_member_name: name});
-      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message);
+      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
     } else if (kind === "reset") {
       if (!email) return say("Enter your email first.");
       const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname}); return say(error ? error.message : "Password reset email sent.");
@@ -281,7 +285,7 @@ function vAccount() {
     <div class="card"><h3 style="margin-top:0">Join your company</h3><p class="small mut">Ask your supervisor for the 8-character join code.</p>
     <div class="f"><label for="coCode">Join code</label><input type="text" id="coCode" autocapitalize="characters"></div>
     <div class="f"><label for="coMe">Your name (used for sign-offs)</label><input type="text" id="coMe"></div><button class="btn p" data-act="coJoin">Join</button></div>
-    <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company. You become its owner.</p>
+    <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company, using a company email (not Gmail or Yahoo). You become its owner.</p>
     <div class="f"><label for="coName">Company name</label><input type="text" id="coName"></div>
     <div class="f"><label for="coMe2">Your name (used for sign-offs)</label><input type="text" id="coMe2"></div><button class="btn p" data-act="coCreate">Create company</button>
     <p class="small" id="auMsg2" role="status" style="margin-top:10px;color:var(--red,#b42318)"></p></div></div>
@@ -291,12 +295,15 @@ async function vTeamLoad() {
   const box = $("#team"); if (!box || !sb || !online()) return;
   const {data, error} = await sb.from("members").select("user_id,name,role,team,team_lead").eq("company_id", acct.companyId).order("name");
   if (error) return;
-  const owner = acct.role === "Owner";
-  box.innerHTML = data.map(m => { const other = m.user_id !== acct.userId;
-    return `<tr><td>${esc(m.name || "(no name)")}${other ? "" : " (you)"}</td><td>${owner && other && m.role !== "Owner" ? `<select data-role="${esc(m.user_id)}">${ROLES.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
-    <td>${owner ? `<select data-mteam="${esc(m.user_id)}" aria-label="Team"><option value="">No team</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === m.team ? "selected" : ""}>${esc(d.name)}${d.id === m.team && m.team_lead ? " (lead)" : ""}</option>`).join("")}</select>
-      <label class="chk small"><input type="checkbox" data-mlead="${esc(m.user_id)}" ${m.team_lead ? "checked" : ""}> lead</label>` : esc((S.departments[m.team] || {}).name || "")}${m.team_lead && !owner ? " (lead)" : ""}</td>
-    <td>${owner && other ? `<button class="btn s d" data-act="rmMember" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Remove</button>` : ""}</td></tr>`; }).join("");
+  const owner = acct.role === "Owner", adm = isAdmin();
+  // Owner manages everyone; an Admin manages everyone except the Owner and other Admins.
+  const canManage = m => m.user_id !== acct.userId && m.role !== "Owner" && (owner || m.role !== "Admin");
+  const roleOpts = owner ? ["Admin"].concat(ROLES) : ROLES;
+  box.innerHTML = data.map(m => { const other = m.user_id !== acct.userId, mg = adm && canManage(m);
+    return `<tr><td>${esc(m.name || "(no name)")}${other ? "" : " (you)"}</td><td>${mg ? `<select data-role="${esc(m.user_id)}">${roleOpts.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
+    <td>${adm && (mg || !other) ? `<select data-mteam="${esc(m.user_id)}" aria-label="Team"><option value="">No team</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === m.team ? "selected" : ""}>${esc(d.name)}${d.id === m.team && m.team_lead ? " (lead)" : ""}</option>`).join("")}</select>
+      <label class="chk small"><input type="checkbox" data-mlead="${esc(m.user_id)}" ${m.team_lead ? "checked" : ""}> lead</label>` : esc((S.departments[m.team] || {}).name || "")}${m.team_lead && !(adm && (mg || !other)) ? " (lead)" : ""}</td>
+    <td>${mg ? `<button class="btn s d" data-act="rmMember" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Remove</button>` : ""}</td></tr>`; }).join("");
   const tr = $("#xferTo"); if (tr) tr.innerHTML = `<option value="">Choose a member</option>` + data.filter(m => m.user_id !== acct.userId).map(m => `<option value="${esc(m.user_id)}">${esc(m.name || "(no name)")} · ${esc(m.role)}</option>`).join("");
 }
 document.addEventListener("change", async e => {
@@ -483,7 +490,7 @@ function vMore() {
   <div class="row" style="margin-top:12px"><button class="btn" data-act="signOut">Sign out</button><button class="btn" data-act="leaveCo">Leave company</button><button class="btn d" data-act="delAccount">Delete my account</button></div></div>` : ""}
   <div class="card"><h3 style="margin-top:0">You</h3><div class="f"><label for="meName">Your name (used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}"></div>
   ${sb && acct ? `<div class="f"><label>My team</label><div class="row" style="align-items:center"><b>${esc((S.departments[myTeam()] || {}).name || "No team")}</b>${acct.teamLead ? ' <span class="pill b">lead</span>' : ""}<button class="btn s" data-act="changeTeam">Change team</button></div>
-    ${acct.teamLead || (acct.role === "Owner" && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}</div>` : ""}
+    ${acct.teamLead || (isAdmin() && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}</div>` : ""}
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   <div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div><button class="btn p" data-act="saveMe">Save</button></div>
   <div class="card"><h3 style="margin-top:0">Departments</h3><p class="small mut">${depts().length ? depts().map(d => `${esc(d.name)} (${list("equipment").filter(x => x.dept === d.id).length})`).join(" · ") : "No departments yet."}</p>
