@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (sign-in fix)";
+const APP_VERSION = "9 Dec 2026 (staff and contractors)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -207,12 +207,17 @@ async function refreshAccount() {
   if (!sb) return;
   const {data: {session}} = await sb.auth.getSession();
   if (!session) { if (acct) { acct = null; lsSet("acct", null); } return; }
-  const {data: mem, error} = await sb.from("members").select("company_id,name,role,team,team_lead,companies(name,join_code,brand_color,logo,brand_asked)").eq("user_id", session.user.id).limit(1);
+  const {data: mem, error} = await sb.from("members").select("company_id,name,role,team,team_lead,contractor,access_until,companies(name,join_code,brand_color,logo,brand_asked,join_policy,email_domain,extra_domains)").eq("user_id", session.user.id).limit(1);
   if (error) return;   // probably offline; keep the saved copy
-  const m = mem[0];
+  let m = mem[0], ended = null;
+  // A contractor whose end date has passed loses access; what they logged stays with the company.
+  if (m && m.access_until && m.access_until < today()) { ended = {until: m.access_until, company: (m.companies || {}).name || (acct && acct.companyName) || "the company"}; m = null; }
+  if (m && !m.companies) m.companies = {name: acct && acct.companyName || "", join_code: acct && acct.joinCode || ""};
   if (!m && acct && acct.companyId) wipeLocal();
   const next = {userId: session.user.id, email: session.user.email, companyId: m ? m.company_id : null, companyName: m ? m.companies.name : "", joinCode: m ? m.companies.join_code : "", role: m ? m.role : "", name: m ? m.name : "", team: m ? m.team || "" : "", teamLead: !!(m && m.team_lead), pending: null,
-    brandColor: m ? m.companies.brand_color || "" : "", logo: m ? m.companies.logo || "" : "", brandAsked: !!(m && m.companies.brand_asked)};
+    brandColor: m ? m.companies.brand_color || "" : "", logo: m ? m.companies.logo || "" : "", brandAsked: !!(m && m.companies.brand_asked),
+    contractor: !!(m && m.contractor), accessUntil: m ? m.access_until || "" : "", ended,
+    joinPolicy: m ? m.companies.join_policy || "staff_and_contractors" : "", emailDomain: m ? m.companies.email_domain || "" : "", extraDomains: m ? m.companies.extra_domains || [] : []};
   if (m && !m.team) { const rq = await sb.from("team_requests").select("id,team,status").eq("user_id", session.user.id).eq("company_id", m.company_id).eq("status", "pending").limit(1); if (!rq.error && rq.data[0]) next.pending = rq.data[0]; }
   if (acct && acct.team && next.team && acct.team !== next.team) { deptFilter = next.team; lsSet("deptFilter", deptFilter); }
   linkCompany(next); loadPeople();
@@ -328,6 +333,7 @@ const authErr = m => /invalid login/i.test(m) ? "Wrong email or password. Check 
   /valid email|invalid email|email address .* invalid/i.test(m) ? "That email doesn't look right." : m;
 // Stop waiting after 25 seconds so a weak signal never looks like a dead button.
 const withTimeout = pr => Promise.race([pr, new Promise((_, rj) => setTimeout(() => rj(new Error("timeout")), 25000))]);
+let joinConfirmed = false;
 async function authAction(kind) {
   const email = val("auEmail").toLowerCase(), pw = (document.getElementById("auPw") || {}).value || "", msg = $(kind === "create" ? "#auMsg2" : kind === "join" ? "#auMsg1" : "#auMsg");
   const say = (m, ok) => { if (msg) { msg.textContent = m; msg.className = "aumsg on" + (ok ? " ok" : m.endsWith("…") ? " wait" : ""); msg.scrollIntoView({block: "nearest"}); } };
@@ -352,9 +358,20 @@ async function authAction(kind) {
       if (kind === "join" && !val("coCode")) return say("Enter the join code.");
       say("Working…");
       if (kind === "create" && freeEmail(acct && acct.email)) return say("Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code.");
+      if (kind === "join" && !joinConfirmed) {
+        const pk = await withTimeout(sb.rpc("company_by_code", {p_code: val("coCode")}));
+        if (pk.error && !/function|schema cache|could not find/i.test(pk.error.message)) return say(pk.error.message.includes("join code") ? "That join code was not found." : pk.error.message);
+        const info = pk.data && pk.data[0];
+        if (info && !info.allowed) return say(`${info.name} only accepts @${info.domain} emails. Sign in with your work email, or ask ${info.name} to allow contractors.`);
+        if (info && !info.staff) {
+          if (msg) { msg.className = "aumsg on info"; msg.innerHTML = `<b>You'll join ${esc(info.name)} as a contractor.</b><br>${esc(email || acct.email)} isn't a @${esc(info.domain)} email. Contractors log work like everyone else and show a Contractor label. They can't be Admin or Owner.
+            <div class="row" style="margin-top:10px"><button class="btn p" data-act="coJoinContractor">Join as contractor</button><button class="btn" data-act="signOut">Use my work email instead</button></div>`; }
+          return;
+        }
+      }
       const r = kind === "create" ? await sb.rpc("create_company", {p_name: val("coName"), p_member_name: name})
                                   : await sb.rpc("join_company", {p_code: val("coCode"), p_member_name: name});
-      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
+      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message.includes("company email only") ? r.error.message.replace(/^.*company email only: /, "").replace(/ accepts only/, " only accepts") + ". Sign in with your work email." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
     } else if (kind === "reset") {
       if (!email) return say("Enter your email first.");
       const {error} = await withTimeout(sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname})); return say(error ? authErr(error.message) : "Password reset email sent. Check your inbox.", !error);
@@ -383,8 +400,10 @@ function vAccount() {
     ${up ? "" : `<button class="linkbtn" data-act="auReset">Forgot password?</button>`}</div>
     <div class="authswitch">${up ? `Already have an account? <button class="linkbtn" data-act="auMode">Sign in</button>` : `New to RigLog? <button class="btn wide" data-act="auMode">Create an account</button>`}</div>
     ${up ? `<p class="small mut">To set up a new company, use your company email. You can join a company with any email. By creating an account you agree to the <a href="privacy.html" target="_blank" rel="noopener">privacy policy</a>.</p>` : ""}</div>`; }
-  return `<h2>Set up your company</h2><p class="small mut">Signed in as ${esc(acct.email)} · <a href="#" data-act="signOut">Sign out</a></p><div class="grid g2">
+  return `<h2>Set up your company</h2><p class="small mut">Signed in as ${esc(acct.email)} · <a href="#" data-act="signOut">Sign out</a></p>
+    ${acct.ended ? `<div class="aumsg on" style="margin-bottom:14px">Your contractor access to ${esc(acct.ended.company)} ended on ${esc(fmtD(acct.ended.until))}. Ask them to extend it, or join another company below.</div>` : ""}<div class="grid g2">
     <div class="card"><h3 style="margin-top:0">Join your company</h3><p class="small mut">Ask your supervisor for the 8-character join code.</p>
+    <div class="joinnote"><b>Staff:</b> join with your work email (like name@yourcompany.com).<br><b>Contractors:</b> a personal email such as Gmail or Yahoo is fine. You'll be marked as a contractor.</div>
     <div class="f"><label for="coCode">Join code</label><input type="text" id="coCode" autocapitalize="characters"></div>
     <div class="f"><label for="coMe">Your name (used for sign-offs)</label><input type="text" id="coMe"></div><button class="btn p" data-act="coJoin">Join</button><div class="aumsg" id="auMsg1" role="status" aria-live="polite"></div></div>
     <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company, using a company email (not Gmail or Yahoo). You become its owner.</p>
@@ -395,22 +414,30 @@ function vAccount() {
 }
 async function vTeamLoad() {
   const box = $("#team"); if (!box || !sb || !online()) return;
-  const {data, error} = await sb.from("members").select("user_id,name,role,team,team_lead").eq("company_id", acct.companyId).order("name");
+  const {data, error} = await sb.from("members").select("user_id,name,role,team,team_lead,contractor,access_until").eq("company_id", acct.companyId).order("name");
   if (error) return;
   const owner = acct.role === "Owner", adm = isAdmin();
   // Owner manages everyone; an Admin manages everyone except the Owner and other Admins.
   const canManage = m => m.user_id !== acct.userId && m.role !== "Owner" && (owner || m.role !== "Admin");
   const roleOpts = owner ? ["Admin"].concat(ROLES) : ROLES;
   box.innerHTML = data.map(m => { const other = m.user_id !== acct.userId, mg = adm && canManage(m);
-    return `<tr><td>${esc(m.name || "(no name)")}${other ? "" : " (you)"}</td><td>${mg ? `<select data-role="${esc(m.user_id)}">${roleOpts.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
+    const canDate = m.contractor && other && (mg || (acct.teamLead && m.team && m.team === acct.team));
+    const ended = m.access_until && m.access_until < today();
+    const ctr = m.contractor ? `<br><span class="pill n ctr">Contractor</span> ${canDate ? `<label class="small">until <input type="date" data-until="${esc(m.user_id)}" value="${esc(m.access_until || "")}" style="min-height:32px;padding:2px 6px"></label>`
+      : m.access_until ? `<span class="small ${ended ? "" : "mut"}" ${ended ? 'style="color:var(--red)"' : ""}>${ended ? "access ended" : "until"} ${esc(fmtD(m.access_until))}</span>` : ""}` : "";
+    return `<tr><td>${esc(m.name || "(no name)")}${other ? "" : " (you)"}${ctr}</td><td>${mg ? `<select data-role="${esc(m.user_id)}">${(m.contractor ? roleOpts.filter(r => r !== "Admin") : roleOpts).map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
     <td>${adm && (mg || !other) ? `<select data-mteam="${esc(m.user_id)}" aria-label="Team"><option value="">No team</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === m.team ? "selected" : ""}>${esc(d.name)}${d.id === m.team && m.team_lead ? " (lead)" : ""}</option>`).join("")}</select>
       ${m.team && !m.team_lead ? `<button class="btn s" data-act="mkLead" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Make lead</button>` : ""}` : esc((S.departments[m.team] || {}).name || "")}${m.team_lead && !(adm && (mg || !other)) ? " (lead)" : ""}</td>
     <td>${mg ? `<button class="btn s d" data-act="rmMember" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Remove</button>` : ""}</td></tr>`; }).join("");
   const lt = $("#leadTo"); if (lt) { const mates = data.filter(m => m.team && m.team === acct.team && m.user_id !== acct.userId);
     lt.innerHTML = mates.length ? `<option value="">Choose a team member</option>` + mates.map(m => `<option value="${esc(m.user_id)}">${esc(m.name || "(no name)")}</option>`).join("") : `<option value="">No one else in your team yet</option>`; }
-  const tr = $("#xferTo"); if (tr) tr.innerHTML = `<option value="">Choose a member</option>` + data.filter(m => m.user_id !== acct.userId).map(m => `<option value="${esc(m.user_id)}">${esc(m.name || "(no name)")} · ${esc(m.role)}</option>`).join("");
+  const tr = $("#xferTo"); if (tr) tr.innerHTML = `<option value="">Choose a member</option>` + data.filter(m => m.user_id !== acct.userId && !m.contractor).map(m => `<option value="${esc(m.user_id)}">${esc(m.name || "(no name)")} · ${esc(m.role)}</option>`).join("");
 }
 document.addEventListener("change", async e => {
+  const un = e.target.dataset && e.target.dataset.until;
+  if (un) { const v = e.target.value || null;
+    const r = await sb.rpc("set_access_until", {p_company: acct.companyId, p_user: un, p_until: v});
+    toast(r.error ? r.error.message : v ? "Access ends after " + fmtD(v) : "End date removed"); return vTeamLoad(); }
   const mt = e.target.dataset && e.target.dataset.mteam;
   if (mt) { const r = await sb.rpc("set_member_team", {p_company: acct.companyId, p_user: mt, p_team: e.target.value, p_lead: null});
     toast(r.error ? (r.error.message.includes("hand over") ? "Hand over team lead before moving this person" : r.error.message) : "Team updated");
@@ -591,7 +618,13 @@ function vMore() {
   <p class="small">Company code (to join ${esc(acct.companyName)}): <b class="cond" style="font-size:20px;letter-spacing:.08em">${esc(acct.joinCode)}</b><br><span class="mut">New people use this first, then their team code.</span></p>
   <div id="apprBox"></div><div id="reqBox"></div>
   <div class="scroll"><table><thead><tr><th>Member</th><th>Role</th><th>Team</th><th></th></tr></thead><tbody id="team"><tr><td colspan="4" class="small mut">${online() ? "Loading…" : "Team list needs signal"}</td></tr></tbody></table></div>
-  ${acct.role === "Owner" ? `<div class="row" style="margin-top:12px;align-items:center">${acct.logo ? `<img src="${esc(acct.logo)}" alt="" style="height:32px;max-width:96px;object-fit:contain;background:#fff;border-radius:6px;padding:2px">` : ""}<span class="swatch" style="background:${esc(acct.brandColor || "#EF9F27")}"></span><button class="btn" data-act="brand">Company logo and colour</button></div>
+  ${acct.role === "Owner" ? `<details style="margin-top:12px" id="joinRules"><summary class="small"><b>Who can join</b> · ${acct.joinPolicy === "company_only" ? "company email only" : "staff and contractors"}</summary>
+    <p class="small mut">Staff emails: <b>@${esc(acct.emailDomain || "your domain")}</b>${(acct.extraDomains || []).map(d => `, <b>@${esc(d)}</b>`).join("")}. Anyone else is a contractor.</p>
+    <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="jpol" value="staff_and_contractors" ${acct.joinPolicy !== "company_only" ? "checked" : ""}> <span><b>Staff and contractors.</b> Company emails join as staff; personal emails join as contractors.</span></label>
+    <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="jpol" value="company_only" ${acct.joinPolicy === "company_only" ? "checked" : ""}> <span><b>Company email only.</b> Personal emails can't join. Contractors already in stay.</span></label>
+    <div class="f"><label for="xDomains">Other staff email domains (optional, separate with commas)</label><input type="text" id="xDomains" placeholder="e.g. bluegroup.com" value="${esc((acct.extraDomains || []).join(", "))}" autocapitalize="none"></div>
+    <button class="btn" data-act="saveJoinRules">Save</button> <span class="small" id="jrMsg"></span></details>
+    <div class="row" style="margin-top:12px;align-items:center">${acct.logo ? `<img src="${esc(acct.logo)}" alt="" style="height:32px;max-width:96px;object-fit:contain;background:#fff;border-radius:6px;padding:2px">` : ""}<span class="swatch" style="background:${esc(acct.brandColor || "#EF9F27")}"></span><button class="btn" data-act="brand">Company logo and colour</button></div>
     <details style="margin-top:12px"><summary class="small"><b>Hand over ownership</b></summary><p class="small mut">For when the person who set up the company is leaving. The new owner can manage people and departments; you become a Supervisor.</p>
     <div class="row"><select id="xferTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="xferOwner">Make owner</button></div></details>
     <details style="margin-top:8px"><summary class="small"><b>Delete company</b></summary><p class="small mut">Deletes the company with all its equipment, records, permits and members, for everyone. This cannot be undone. Export to Excel first if you need a copy.</p>
@@ -619,7 +652,11 @@ function vMore() {
 
 // ---------- sheets (forms) ----------
 const open = h => { const pn = $("#panel"); pn._rec = pn._wo = pn._ptwMeta = pn._ptw = null; pn.innerHTML = h; $("#sheet").classList.add("on"); $("#panel").scrollIntoView(); initPads(); hydrateMedia(); };
-const close = () => { $("#sheet").classList.remove("on"); render(); };
+const close = () => { $("#sheet").classList.remove("on");
+  // Closing the logo prompt counts as "not now", so it isn't asked again on every visit.
+  if (brandDraft && sb && acct && acct.role === "Owner" && !acct.brandAsked && online()) { acct.brandAsked = true; lsSet("acct", acct); brandDraft = null;
+    sb.rpc("set_company_brand", {p_company: acct.companyId, p_color: acct.brandColor || "", p_logo: acct.logo || ""}).then(() => {}, () => {}); }
+  render(); };
 const head = (t, extra = "") => `<header><h2>${esc(t)}</h2><span class="sp"></span>${extra}<button class="btn" data-act="close" aria-label="Close">Close</button></header>`;
 const sel = (id, opts, v) => `<select id="${id}">${opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
 const eqSel = (id, v) => `<select id="${id}"><option value="">Choose equipment</option>${list("equipment").sort((a, b) => a.tag.localeCompare(b.tag, undefined, {numeric: true})).map(e => `<option value="${esc(e.id)}" ${e.id === v ? "selected" : ""}>${esc(e.tag + " · " + e.name)}</option>`).join("")}</select>`;
@@ -643,7 +680,8 @@ function takeSig(key) {
   if (!p || !p.used) { toast("Sign in the box first"); return null; }
   if (!name) { toast("Type the signer's name"); return null; }
   const sm = document.createElement("canvas"); sm.width = 300; sm.height = 100; sm.getContext("2d").drawImage(p.c, 0, 0, 300, 100);
-  return {name, at: nowStamp(), img: sm.toDataURL("image/png")};
+  const mine = acct && acct.contractor && name.toLowerCase() === (me.name || "").toLowerCase();
+  return {name: mine ? name + " (Contractor)" : name, at: nowStamp(), img: sm.toDataURL("image/png")};
 }
 
 function eqForm(e) {
@@ -843,6 +881,13 @@ document.addEventListener("click", async e => {
     case "auSignup": return authAction("signup");
     case "auReset": return authAction("reset");
     case "coJoin": return authAction("join");
+    case "saveJoinRules": { const pol = (document.querySelector('input[name="jpol"]:checked') || {}).value || "staff_and_contractors";
+      const doms = val("xDomains").split(/[,\s]+/).map(x => x.trim()).filter(Boolean), m = $("#jrMsg");
+      if (!online()) { if (m) m.textContent = "Needs signal."; return; }
+      const r = await sb.rpc("set_join_rules", {p_company: acct.companyId, p_policy: pol, p_domains: doms});
+      if (r.error) { if (m) { m.textContent = r.error.message; m.style.color = "var(--red)"; } return; }
+      await refreshAccount(); render(); const jr = $("#joinRules"); if (jr) jr.open = true; return toast("Join rules saved"); }
+    case "coJoinContractor": joinConfirmed = true; try { await authAction("join"); } finally { joinConfirmed = false; } return;
     case "coCreate": return authAction("create");
     case "signOut": e.preventDefault(); return signOut();
     case "mkLead": case "giveLead": { const u = a === "mkLead" ? id : val("leadTo"); if (!u) return toast("Choose who becomes team lead");
@@ -1193,10 +1238,12 @@ const mediaOf = (kind, id) => list("media").filter(m => m.parentKind === kind &&
 let people = lsGet("people", []);   // [{user_id, name, team, role}] cached for offline @mentions
 async function loadPeople() {
   if (!sb || !acct || !acct.companyId || !online()) return;
-  const {data, error} = await sb.from("members").select("user_id,name,team,role").eq("company_id", acct.companyId);
+  const {data, error} = await sb.from("members").select("user_id,name,team,role,contractor").eq("company_id", acct.companyId);
   if (!error) { people = data; lsSet("people", people); }
 }
 const personName = id => (people.find(p => p.user_id === id) || {}).name || "";
+const isContractor = id => id && (acct && id === acct.userId ? !!acct.contractor : !!(people.find(p => p.user_id === id) || {}).contractor);
+const ctag = id => isContractor(id) ? ` <span class="pill n ctr">Contractor</span>` : "";
 async function shrinkImage(file) {
   try {
     const bmp = await createImageBitmap(file, {imageOrientation: "from-image"}), s = Math.min(1, IMG_MAX / Math.max(bmp.width, bmp.height));
@@ -1275,7 +1322,7 @@ const commentsOf = (kind, id) => list("comments").filter(c => c.parentKind === k
 const mentionHtml = t => esc(t).replace(/@([A-Za-z][\w.'-]*(?: [A-Z][\w.'-]*)?)/g, (m, n) => people.some(p => (p.name || "").toLowerCase() === n.toLowerCase()) ? `<b class="mention">@${n}</b>` : m);
 function commentBox(kind, id) {
   const cs = commentsOf(kind, id);
-  return `<h3>Comments</h3><div class="list">${cs.map(c => `<div class="item n" style="display:block"><div class="m"><b>${esc(c.by || "Someone")}</b> · ${esc(c.at)}</div><div style="white-space:pre-wrap;margin-top:4px">${mentionHtml(c.text)}</div>${mediaOf("comments", c.id).length ? mediaGrid("comments", c.id, false) : ""}</div>`).join("") || `<p class="small mut">No comments yet. Type @ to tag someone.</p>`}</div>
+  return `<h3>Comments</h3><div class="list">${cs.map(c => `<div class="item n" style="display:block"><div class="m"><b>${esc(c.by || "Someone")}</b>${ctag(c.byId)} · ${esc(c.at)}</div><div style="white-space:pre-wrap;margin-top:4px">${mentionHtml(c.text)}</div>${mediaOf("comments", c.id).length ? mediaGrid("comments", c.id, false) : ""}</div>`).join("") || `<p class="small mut">No comments yet. Type @ to tag someone.</p>`}</div>
   <div class="f" style="position:relative;margin-top:10px"><label for="cmText">Add a comment</label><textarea id="cmText" placeholder="Type @ to tag someone" data-ckind="${esc(kind)}" data-cid="${esc(id)}"></textarea><div id="atList" class="atlist"></div></div>
   <div id="cmMedia">${mediaGrid("comments", pendingCommentId, true, teamOf(kind, id))}</div>
   <div class="row"><button class="btn p" data-act="postComment" data-kind="${esc(kind)}" data-id="${esc(id)}">Post comment</button></div>`;
@@ -1297,7 +1344,7 @@ document.addEventListener("input", e => {
   const ta = e.target, before = ta.value.slice(0, ta.selectionStart), m = before.match(/@([\w.'-]*)$/), box = $("#atList");
   if (!m) { box.innerHTML = ""; return; }
   const q = m[1].toLowerCase(), hits = people.filter(p => p.name && p.user_id !== (acct && acct.userId) && p.name.toLowerCase().includes(q)).slice(0, 6);
-  box.innerHTML = hits.map(p => `<button type="button" class="atpick" data-atname="${esc(p.name)}">${esc(p.name)}<span class="small mut"> ${esc(deptName(p.team) || p.role || "")}</span></button>`).join("");
+  box.innerHTML = hits.map(p => `<button type="button" class="atpick" data-atname="${esc(p.name)}">${esc(p.name)}<span class="small mut"> ${esc(deptName(p.team) || p.role || "")}${p.contractor ? " · Contractor" : ""}</span></button>`).join("");
 });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-atname]"); if (!b) return;

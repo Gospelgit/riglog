@@ -1,6 +1,6 @@
 import subprocess, time, sys, json
 from playwright.sync_api import sync_playwright
-APP="/home/claude/riglog-gh"; MOCK=open("/home/claude/riglog/test/mock_supabase.js").read()
+APP="/home/claude/riglog-gh"; MOCK=open(APP+"/tests/mock_supabase.js").read()
 srv=subprocess.Popen([sys.executable,"-m","http.server","8782","-d",APP],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); time.sleep(1)
 errs=[]; STORE={"users":{},"companies":[],"members":[],"records":[]}
 def route(r):
@@ -16,7 +16,7 @@ def pull(pg): STORE.clear(); STORE.update(pg.evaluate("window.__SB"))
 def push(pg): pg.evaluate("s=>{const t=window.__SB;Object.keys(t).forEach(k=>delete t[k]);Object.assign(t,s)}", STORE)
 def signup(pg, email, name, code=None):
     pg.goto(U); pg.wait_for_timeout(500); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auMode]"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(300)
-    if code: pg.fill("#coCode",code); pg.fill("#coMe",name); pg.click("[data-act=coJoin]")
+    if code: pg.fill("#coCode",code); pg.fill("#coMe",name); pg.click("[data-act=coJoin]"); pg.wait_for_timeout(600); pg.evaluate("document.querySelector('[data-act=coJoinContractor]')?.click()")
     else: pg.fill("#coName","Blue Drilling Ltd"); pg.fill("#coMe2",name); pg.click("[data-act=coCreate]")
     pg.wait_for_timeout(900)
 acc = "getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()+' ink '+getComputedStyle(document.documentElement).getPropertyValue('--accInk').trim()"

@@ -22,7 +22,7 @@ with sync_playwright() as p:
     G=page(b); signup(G,"me@gmail.com"); G.fill("#coName","Xco"); G.fill("#coMe2","Me"); G.click("[data-act=coCreate]"); G.wait_for_timeout(900); G.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); G.wait_for_timeout(300); print("gmail create:", G.inner_text("#auMsg2")[:60])
     O=page(b); signup(O,"ceo@obidrill.com"); O.fill("#coName","Obi"); O.fill("#coMe2","CEO"); O.click("[data-act=coCreate]"); O.wait_for_timeout(900); O.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); O.wait_for_timeout(800); O.click("[data-act=ownerNoTeam]"); O.wait_for_timeout(300); pull(O)
     code=STORE["companies"][0]["join_code"]
-    H=page(b); signup(H,"hr@gmail.com"); H.fill("#coCode",code); H.fill("#coMe","Hauwa HR"); H.click("[data-act=coJoin]"); H.wait_for_timeout(900); print("HR before admin:", h(H)); pull(H)
+    H=page(b); signup(H,"hr@obidrill.com"); H.fill("#coCode",code); H.fill("#coMe","Hauwa HR"); H.click("[data-act=coJoin]"); H.wait_for_timeout(600); H.evaluate("document.querySelector('[data-act=coJoinContractor]')?.click()"); H.wait_for_timeout(900); print("HR before admin:", h(H)); pull(H)
     push(O); O.goto(U+"#dashboard"); O.wait_for_timeout(300); O.goto(U+"#more"); O.wait_for_timeout(800); print("owner role options:", O.eval_on_selector("select[data-role]","s=>[...s.options].map(o=>o.text).slice(0,3)"))
     O.select_option("select[data-role]","Admin"); O.wait_for_timeout(400); print("owner:", O.inner_text("#toast")); pull(O)
     push(H); H.evaluate("dispatchEvent(new Event('online'))"); H.wait_for_timeout(1200); H.goto(U+"#dashboard"); H.wait_for_timeout(300); H.goto(U+"#more"); H.wait_for_timeout(900)

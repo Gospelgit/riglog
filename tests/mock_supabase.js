@@ -5,7 +5,7 @@
   const uid = () => session && session.user.id;
   const ok = data => ({data, error: null}), err = (message, code) => ({data: null, error: {message, code}});
   const offline = () => !navigator.onLine || window.__SB_DOWN;
-  const isMember = cid => store.members.some(m => m.company_id === cid && m.user_id === uid());
+  const isMember = c => store.members.some(m => m.company_id === c && m.user_id === uid() && !(m.access_until && m.access_until < new Date().toISOString().slice(0, 10)));
   function q(table) {
     const f = []; let lim = 1e9, ord = null, mode = "select", payload = null, sel = "";
     const api = {
@@ -70,13 +70,24 @@
     async rpc(fn, a) {
       if (offline()) throw new TypeError("Failed to fetch");
       if (fn === "create_company") { const dom = (session.user.email.split("@")[1] || "").toLowerCase(); if (["gmail.com","yahoo.com","outlook.com","hotmail.com","icloud.com"].includes(dom)) return err("use your company email to create a company"); }
-      if (fn === "create_company") { const c = {id: crypto.randomUUID(), name: a.p_name, join_code: Math.random().toString(16).slice(2, 10).toUpperCase()}; store.companies.push(c); store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Owner"}); return ok(c); }
-      if (fn === "join_company") { const c = store.companies.find(c => c.join_code === a.p_code.trim().toUpperCase()); if (!c) return err("join code not found"); store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Technician"}); return ok(c.id); }
+      if (fn === "create_company") { const c = {id: crypto.randomUUID(), name: a.p_name, join_code: Math.random().toString(16).slice(2, 10).toUpperCase(), email_domain: session.user.email.split("@")[1].toLowerCase(), join_policy: "staff_and_contractors", extra_domains: []}; store.companies.push(c); store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Owner"}); return ok(c); }
+      const staffOf = c => { const d = (session.user.email.split("@")[1] || "").toLowerCase(); return d === c.email_domain || (c.extra_domains || []).includes(d); };
+      if (fn === "company_by_code") { const c = store.companies.find(c => c.join_code === a.p_code.trim().toUpperCase()); if (!c) return err("join code not found"); return ok([{name: c.name, domain: c.email_domain, staff: staffOf(c), allowed: staffOf(c) || c.join_policy !== "company_only"}]); }
+      if (fn === "join_company") { const c = store.companies.find(c => c.join_code === a.p_code.trim().toUpperCase()); if (!c) return err("join code not found");
+        if (!staffOf(c) && c.join_policy === "company_only") return err(`company email only: ${c.name} accepts only @${c.email_domain} emails`);
+        store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Technician", contractor: !staffOf(c)}); return ok(c.id); }
+      if (fn === "set_join_rules") { const c = store.companies.find(c => c.id === a.p_company); if (!store.members.some(m => m.company_id === c.id && m.user_id === uid() && m.role === "Owner")) return err("only the owner can change who can join");
+        const ds = a.p_domains.map(d => d.toLowerCase().replace(/^[\s@]+|\s+$/g, "")).filter(Boolean); if (ds.some(d => ["gmail.com","yahoo.com"].includes(d))) return err(ds.find(d => ["gmail.com","yahoo.com"].includes(d)) + " is a personal email service, not a company domain");
+        c.join_policy = a.p_policy; c.extra_domains = ds; return ok(null); }
+      if (fn === "set_access_until") { const t = store.members.find(m => m.company_id === a.p_company && m.user_id === a.p_user), me2 = store.members.find(m => m.company_id === a.p_company && m.user_id === uid());
+        if (!t.contractor) return err("end dates are only for contractors"); if (!(["Owner","Admin"].includes(me2.role) || (me2.team_lead && me2.team === t.team))) return err("only the owner, an admin or the contractor's team lead can set an end date");
+        t.access_until = a.p_until; return ok(null); }
       const owner = c => store.members.some(m => m.company_id === c && m.user_id === uid() && m.role === "Owner");
       const adm = c => store.members.some(m => m.company_id === c && m.user_id === uid() && ["Owner","Admin"].includes(m.role));
       const mustHand = (c, u) => { const m = store.members.find(x => x.company_id === c && x.user_id === u); return !!(m && m.team_lead && store.members.some(x => x.company_id === c && x.team === m.team && x.user_id !== u)); };
       const roleOf = (c, u) => (store.members.find(m => m.company_id === c && m.user_id === u) || {}).role;
       if (fn === "remove_member") { if (mustHand(a.p_company, a.p_user)) return err("make someone else team lead before removing this person"); if (!adm(a.p_company) || (!owner(a.p_company) && ["Owner","Admin"].includes(roleOf(a.p_company, a.p_user)))) return err("only the owner or an admin can remove people"); store.members = store.members.filter(m => !(m.company_id === a.p_company && m.user_id === a.p_user)); return ok(null); }
+      if (fn === "transfer_ownership" && (store.members.find(m => m.company_id === a.p_company && m.user_id === a.p_new_owner) || {}).contractor) return err("contractors cannot be Admin or Owner");
       if (fn === "transfer_ownership") { if (!owner(a.p_company)) return err("only the company owner can transfer ownership"); store.members.find(m => m.company_id === a.p_company && m.user_id === a.p_new_owner).role = "Owner"; store.members.find(m => m.company_id === a.p_company && m.user_id === uid()).role = a.p_my_new_role; return ok(null); }
       if (fn === "leave_company") { if (mustHand(a.p_company, uid())) return err("hand over team lead before leaving"); const others = store.members.filter(m => m.company_id === a.p_company && m.user_id !== uid()); if (owner(a.p_company) && others.length && !others.some(m => m.role === "Owner")) return err("transfer ownership before leaving"); store.members = store.members.filter(m => !(m.company_id === a.p_company && m.user_id === uid())); return ok(null); }
       if (fn === "set_company_brand") { if (!owner(a.p_company)) return err("Only the owner can change the company logo and colour"); const c = store.companies.find(c => c.id === a.p_company); Object.assign(c, {brand_color: a.p_color || null, logo: a.p_logo || null, brand_asked: true}); return ok(null); }

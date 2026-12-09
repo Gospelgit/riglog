@@ -1,6 +1,6 @@
 import subprocess, time, sys, json
 from playwright.sync_api import sync_playwright
-APP="/home/claude/riglog-gh"; MOCK=open("/home/claude/riglog/test/mock_supabase.js").read()
+APP="/home/claude/riglog-gh"; MOCK=open(APP+"/tests/mock_supabase.js").read()
 srv=subprocess.Popen([sys.executable,"-m","http.server","8784","-d",APP],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); time.sleep(1)
 errs=[]
 def route(r):
