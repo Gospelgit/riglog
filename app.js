@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (departments)";
+const APP_VERSION = "9 Dec 2026 (people)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -159,6 +159,7 @@ async function refreshAccount() {
   const {data: mem, error} = await sb.from("members").select("company_id,name,role,companies(name,join_code)").eq("user_id", session.user.id).limit(1);
   if (error) return;   // probably offline; keep the saved copy
   const m = mem[0];
+  if (!m && acct && acct.companyId) wipeLocal();
   const next = {userId: session.user.id, email: session.user.email, companyId: m ? m.company_id : null, companyName: m ? m.companies.name : "", joinCode: m ? m.companies.join_code : "", role: m ? m.role : "", name: m ? m.name : ""};
   linkCompany(next);
 }
@@ -178,6 +179,11 @@ function linkCompany(next) {
   lsSet("deviceCompany", acct.companyId);
   if (acct.name) { me = {name: acct.name, role: acct.role === "Owner" ? (me.role || "Rig Manager") : acct.role}; lsSet("me", me); }
   if (!site && acct.companyName) { site = acct.companyName; lsSet("site", site); }
+}
+function wipeLocal() {
+  TYPES.forEach(t => { Object.keys(S[t]).forEach(id => idbDel(t + "/" + id)); S[t] = {}; });
+  outbox = []; lsSet("outbox", outbox); pullCursor = "1970-01-01T00:00:00Z"; lsSet("pullCursor", pullCursor);
+  lsSet("deviceCompany", null); deptFilter = "all"; lsSet("deptFilter", deptFilter); site = ""; lsSet("site", site);
 }
 const needsAccount = () => sb && (!acct || !acct.companyId);
 async function authAction(kind) {
@@ -233,8 +239,11 @@ async function vTeamLoad() {
   const box = $("#team"); if (!box || !sb || !online()) return;
   const {data, error} = await sb.from("members").select("user_id,name,role").eq("company_id", acct.companyId).order("name");
   if (error) return;
-  const owner = acct.role === "Owner", R = ["Owner"].concat(ROLES);
-  box.innerHTML = data.map(m => `<tr><td>${esc(m.name || "(no name)")}${m.user_id === acct.userId ? " (you)" : ""}</td><td>${owner && m.user_id !== acct.userId ? `<select data-role="${esc(m.user_id)}">${R.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td></tr>`).join("");
+  const owner = acct.role === "Owner";
+  box.innerHTML = data.map(m => { const other = m.user_id !== acct.userId;
+    return `<tr><td>${esc(m.name || "(no name)")}${other ? "" : " (you)"}</td><td>${owner && other && m.role !== "Owner" ? `<select data-role="${esc(m.user_id)}">${ROLES.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
+    <td>${owner && other ? `<button class="btn s d" data-act="rmMember" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Remove</button>` : ""}</td></tr>`; }).join("");
+  const tr = $("#xferTo"); if (tr) tr.innerHTML = `<option value="">Choose a member</option>` + data.filter(m => m.user_id !== acct.userId).map(m => `<option value="${esc(m.user_id)}">${esc(m.name || "(no name)")} · ${esc(m.role)}</option>`).join("");
 }
 document.addEventListener("change", async e => {
   const u = e.target.dataset && e.target.dataset.role; if (!u) return;
@@ -349,8 +358,12 @@ function vMore() {
   return `<h2>More</h2><div class="grid g2">
   ${sb && acct ? `<div class="card"><h3 style="margin-top:0">Company</h3><p><b>${esc(acct.companyName)}</b><br><span class="small mut">Signed in as ${esc(acct.email)} · ${esc(acct.role)}</span></p>
   <p class="small">Join code for your crew: <b class="cond" style="font-size:20px;letter-spacing:.08em">${esc(acct.joinCode)}</b></p>
-  <div class="scroll"><table><thead><tr><th>Member</th><th>Role</th></tr></thead><tbody id="team"><tr><td colspan="2" class="small mut">${online() ? "Loading…" : "Team list needs signal"}</td></tr></tbody></table></div>
-  <div class="row" style="margin-top:10px"><button class="btn" data-act="signOut">Sign out</button></div></div>` : ""}
+  <div class="scroll"><table><thead><tr><th>Member</th><th>Role</th><th></th></tr></thead><tbody id="team"><tr><td colspan="3" class="small mut">${online() ? "Loading…" : "Team list needs signal"}</td></tr></tbody></table></div>
+  ${acct.role === "Owner" ? `<details style="margin-top:12px"><summary class="small"><b>Hand over ownership</b></summary><p class="small mut">For when the person who set up the company is leaving. The new owner can manage people and departments; you become a Supervisor.</p>
+    <div class="row"><select id="xferTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="xferOwner">Make owner</button></div></details>
+    <details style="margin-top:8px"><summary class="small"><b>Delete company</b></summary><p class="small mut">Deletes the company with all its equipment, records, permits and members, for everyone. This cannot be undone. Export to Excel first if you need a copy.</p>
+    <div class="row"><input type="text" id="delCoName" placeholder="Type the company name" style="flex:1"><button class="btn d" data-act="delCompany">Delete company</button></div></details>` : ""}
+  <div class="row" style="margin-top:12px"><button class="btn" data-act="signOut">Sign out</button><button class="btn" data-act="leaveCo">Leave company</button><button class="btn d" data-act="delAccount">Delete my account</button></div></div>` : ""}
   <div class="card"><h3 style="margin-top:0">You</h3><div class="f"><label for="meName">Your name (used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}"></div>
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   <div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div><button class="btn p" data-act="saveMe">Save</button></div>
@@ -517,6 +530,25 @@ document.addEventListener("click", async e => {
     case "coJoin": return authAction("join");
     case "coCreate": return authAction("create");
     case "signOut": e.preventDefault(); return signOut();
+    case "rmMember": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove"; return; }
+      const r = await sb.rpc("remove_member", {p_company: acct.companyId, p_user: id}); toast(r.error ? r.error.message : (t.dataset.name || "Member") + " removed"); return render(); }
+    case "xferOwner": { const u = val("xferTo"); if (!u) return toast("Choose who becomes owner");
+      if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to confirm"; return; }
+      const r = await sb.rpc("transfer_ownership", {p_company: acct.companyId, p_new_owner: u, p_my_new_role: "Supervisor"});
+      if (r.error) return toast(r.error.message); await refreshAccount(); toast("Ownership handed over"); return render(); }
+    case "delCompany": { const nm = val("delCoName"); if (!nm) return toast("Type the company name to confirm");
+      if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again: delete everything"; return; }
+      const r = await sb.rpc("delete_company", {p_company: acct.companyId, p_confirm_name: nm});
+      if (r.error) return toast(r.error.message.includes("match") ? "The name doesn't match" : r.error.message);
+      wipeLocal(); await refreshAccount(); toast("Company deleted"); location.hash = ""; return render(); }
+    case "leaveCo": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to leave"; return; }
+      const r = await sb.rpc("leave_company", {p_company: acct.companyId});
+      if (r.error) return toast(r.error.message.includes("transfer") ? "Hand over ownership first (owners only)" : r.error.message);
+      wipeLocal(); await refreshAccount(); toast("You left the company"); return render(); }
+    case "delAccount": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again: delete my login"; return; }
+      const r = await sb.rpc("delete_my_account");
+      if (r.error) return toast(r.error.message.includes("transfer") ? "Hand over ownership first (owners only)" : r.error.message);
+      wipeLocal(); try { await sb.auth.signOut(); } catch {} acct = null; lsSet("acct", null); toast("Account deleted"); return render(); }
     case "saveEq": {
       const tag = val("e_tag"), name = val("e_name"); if (!tag || !name) return toast("Equipment ID and name are needed");
       const isNew = !!t.dataset.new, cur = S.equipment[id] || {id};
