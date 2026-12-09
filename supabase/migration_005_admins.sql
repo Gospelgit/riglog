@@ -1,7 +1,7 @@
 -- RigLog migration 005: Admin role, company email rule, and authority levels.
 --   Owner  (one person, transferable): everything, including deleting the company,
 --          handing over ownership and making or removing Admins.
---   Admin  (HR, finance, operations managers): manage people and teams, approve join
+--   Admin  (HR and operations managers): manage people and teams, approve join
 --          requests, see team codes. Cannot delete the company, cannot touch the Owner
 --          or other Admins. Not required to be in a team.
 --   Team lead: their own team's code and join requests.

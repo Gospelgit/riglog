@@ -224,7 +224,7 @@ function vTeamPick() {
   <label class="chk"><input type="checkbox" id="ntDrill"> This team logs drilling shift reports</label>
   <div class="row" style="margin-top:10px"><button class="btn p" data-act="newTeam">Create team</button></div>
   <p class="small mut">Suggested: ${D.map(esc).join(", ")}. Any name works.</p></div>
-  <div class="row" style="margin-top:14px">${pickOpen ? `<button class="btn" data-act="pickCancel">Cancel</button>` : owner ? `<div><button class="btn" data-act="ownerNoTeam">I'm not in a team</button><p class="small mut" style="margin-top:6px">For HR, finance or admin who set up the company. You manage people and teams from More, and can still view any team's work.</p></div>` : ""}</div>`;
+  <div class="row" style="margin-top:14px">${pickOpen ? `<button class="btn" data-act="pickCancel">Cancel</button>` : owner ? `<div><button class="btn" data-act="ownerNoTeam">I'm not in a team</button><p class="small mut" style="margin-top:6px">For HR or operations managers who set up the company. You manage people and teams from More, and can still view any team's work.</p></div>` : ""}</div>`;
 }
 // Join requests for team leads (their team) and the owner (all teams).
 async function loadRequests() {
