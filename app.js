@@ -674,6 +674,10 @@ function loadDemo() {
   idb = await idbOpen();
   (await idbAll()).forEach(([k, v]) => { const [t, id] = k.split("/"); if (S[t]) S[t][id] = v; });
   go(); connect();
-  if (!window.claude && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (!window.claude && "serviceWorker" in navigator && location.protocol === "https:") {
+    const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => r.update()).catch(() => {});
+  }
 })();
 }

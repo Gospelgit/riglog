@@ -1,5 +1,5 @@
 // Caches the app shell and export libraries so RigLog opens and works with no signal.
-const C = "riglog-v3";
+const C = "riglog-v4";
 const SHELL = ["./", "index.html", "app.js", "templates.js", "config.js", "manifest.json", "icon.svg",
   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js",
@@ -9,8 +9,13 @@ self.addEventListener("install", e => e.waitUntil(caches.open(C).then(c => Promi
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET" || e.request.url.includes(".supabase.co")) return;
-  e.respondWith(caches.match(e.request).then(hit => {
-    const net = fetch(e.request).then(r => { if (r.ok) caches.open(C).then(c => c.put(e.request, r.clone())); return r; }).catch(() => hit);
-    return hit || net;
-  }));
+  const own = new URL(e.request.url).origin === self.location.origin;
+  if (own) {
+    // App files: network first so updates show on the next load; cached copy when offline.
+    e.respondWith(fetch(e.request, {cache: "no-cache"}).then(r => { if (r.ok) { const copy = r.clone(); caches.open(C).then(c => c.put(e.request, copy)); } return r; })
+      .catch(() => caches.match(e.request, {ignoreSearch: true}).then(hit => hit || caches.match("index.html"))));
+    return;
+  }
+  // Pinned libraries from CDNs never change: cache first.
+  e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(r => { if (r.ok) { const copy = r.clone(); caches.open(C).then(c => c.put(e.request, copy)); } return r; })));
 });
