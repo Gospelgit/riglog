@@ -1,0 +1,58 @@
+// In-memory stand-in for supabase-js, shared across tabs via a server-side store exposed at window.__STORE (injected per page).
+(function () {
+  const store = window.__SB;   // {users:{email:{id,pw}}, companies:[], members:[], records:[]}
+  let session = JSON.parse(localStorage.getItem("mock-session") || "null"); const subs = [];
+  const uid = () => session && session.user.id;
+  const ok = data => ({data, error: null}), err = (message, code) => ({data: null, error: {message, code}});
+  const offline = () => !navigator.onLine || window.__SB_DOWN;
+  const isMember = cid => store.members.some(m => m.company_id === cid && m.user_id === uid());
+  function q(table) {
+    const f = []; let lim = 1e9, ord = null, mode = "select", payload = null, sel = "";
+    const api = {
+      select(s) { sel = s; return api; }, eq(k, v) { f.push(r => r[k] === v); return api; }, gt(k, v) { f.push(r => r[k] > v); return api; },
+      order(k) { ord = k; return api; }, limit(n) { lim = n; return api; },
+      upsert(row) { mode = "upsert"; payload = row; return api; }, update(p) { mode = "update"; payload = p; return api; },
+      then(res, rej) { return Promise.resolve(run()).then(res, rej); }
+    };
+    function run() {
+      if (offline()) throw new TypeError("Failed to fetch");
+      if (!uid()) return err("permission denied", "42501");
+      if (table === "records") {
+        if (mode === "upsert") {
+          if (!isMember(payload.company_id)) return err('new row violates row-level security policy for table "records"', "42501");
+          const i = store.records.findIndex(r => r.company_id === payload.company_id && r.kind === payload.kind && r.id === payload.id);
+          const row = Object.assign({}, payload, {server_at: new Date(Date.now() + (store.tick = (store.tick || 0) + 1)).toISOString(), updated_by: uid()});
+          if (i < 0) store.records.push(row); else if (payload.updated_at >= store.records[i].updated_at) store.records[i] = row;
+          return ok(null);
+        }
+        let rows = store.records.filter(r => isMember(r.company_id)).filter(r => f.every(fn => fn(r)));
+        if (ord) rows.sort((a, b) => a[ord] < b[ord] ? -1 : 1);
+        return ok(JSON.parse(JSON.stringify(rows.slice(0, lim))));
+      }
+      if (table === "members") {
+        if (mode === "update") { store.members.filter(m => m.user_id === uid()).filter(m => f.every(fn => fn(m))).forEach(m => Object.assign(m, {name: payload.name})); return ok(null); }
+        let rows = store.members.filter(m => isMember(m.company_id) || m.user_id === uid()).filter(r => f.every(fn => fn(r)));
+        rows = rows.map(m => Object.assign({}, m, {companies: store.companies.find(c => c.id === m.company_id)}));
+        return ok(JSON.parse(JSON.stringify(rows.slice(0, lim))));
+      }
+    }
+    return api;
+  }
+  window.supabase = {createClient: () => ({
+    auth: {
+      async getSession() { return {data: {session}}; },
+      onAuthStateChange(cb) { subs.push(cb); },
+      async signUp({email, password}) { if (offline()) throw new TypeError("Failed to fetch"); if (store.users[email]) return err("User already registered"); store.users[email] = {id: crypto.randomUUID(), pw: password}; session = {user: {id: store.users[email].id, email}}; localStorage.setItem("mock-session", JSON.stringify(session)); return {data: {session}, error: null}; },
+      async signInWithPassword({email, password}) { if (offline()) throw new TypeError("Failed to fetch"); const u = store.users[email]; if (!u || u.pw !== password) return err("Invalid login credentials"); session = {user: {id: u.id, email}}; localStorage.setItem("mock-session", JSON.stringify(session)); return {data: {session}, error: null}; },
+      async signOut() { session = null; localStorage.removeItem("mock-session"); subs.forEach(cb => cb("SIGNED_OUT", null)); return {error: null}; },
+      async resetPasswordForEmail() { return {error: null}; }
+    },
+    from: q,
+    async rpc(fn, a) {
+      if (offline()) throw new TypeError("Failed to fetch");
+      if (fn === "create_company") { const c = {id: crypto.randomUUID(), name: a.p_name, join_code: Math.random().toString(16).slice(2, 10).toUpperCase()}; store.companies.push(c); store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Owner"}); return ok(c); }
+      if (fn === "join_company") { const c = store.companies.find(c => c.join_code === a.p_code.trim().toUpperCase()); if (!c) return err("join code not found"); store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Technician"}); return ok(c.id); }
+      if (fn === "set_member_role") { const me = store.members.find(m => m.company_id === a.p_company && m.user_id === uid()); if (!me || me.role !== "Owner") return err("only the company owner can change roles"); store.members.find(m => m.user_id === a.p_user).role = a.p_role; return ok(null); }
+    }
+  })};
+})();

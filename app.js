@@ -1,0 +1,674 @@
+{
+// ---------- helpers ----------
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const pad = n => String(n).padStart(2, "0");
+const ymd = d => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+const today = () => ymd(new Date());
+const parseD = s => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return ymd(d); };
+const dayDiff = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5);
+const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}) : "";
+const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
+const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
+const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates"];
+const S = {}; TYPES.forEach(t => S[t] = {});
+const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem("riglog:" + k, JSON.stringify(v)); } catch {} };
+let me = lsGet("me", {name: "", role: "Technician"});
+let site = lsGet("site", "");
+const ROLES = ["Technician", "Supervisor", "Rig Manager", "HSE Officer", "Company Man"];
+const CODES = [["S","Satisfactory"],["M","Monitor"],["D","Defect"],["CA","Corrective action"],["OOS","Out of service"],["NA","N/A"]];
+const EQ_STATUS = ["In service", "Standby", "Under maintenance", "Out of service", "Decommissioned"];
+const WO_STATUS = ["Open", "In progress", "Awaiting parts", "Completed", "Verified", "Closed"];
+const PTW_STATUS = ["Requested", "Approved", "Active", "Suspended", "Closed", "Cancelled"];
+const PTW_TYPES = ["Cold work","Hot work","Electrical","Work at height","Confined space","Lifting","Excavation","Pressure / well control"];
+const HAZARDS = ["Flammable gas","Toxic gas (H2S, CO)","Stored pressure","Electrical energy","Rotating parts","Hot surfaces","Suspended loads","Falls from height","Chemicals","Noise"];
+const PRECAUTIONS = ["Area barricaded","Equipment shut down and depressurised","Lines drained or vented","Fire watch in place","Gas test done","Rescue plan in place","Toolbox talk held"];
+const PPE = ["Basic PPE (hat, boots, coverall, gloves, glasses)","Hearing protection","Face shield / welding mask","Fall-arrest harness","Breathing apparatus / H2S set","Chemical gloves / apron"];
+const CLOSEOUT = ["Work completed as described","Area left clean and safe","Guards and covers refitted","Isolations removed, locks returned","Equipment tested and returned to service","Work record updated"];
+
+// ---------- local store (IndexedDB, falls back to memory) ----------
+let idb = null;
+const idbOpen = () => new Promise(res => {
+  try { const r = indexedDB.open("riglog", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch { res(null); }
+});
+const idbAll = () => new Promise(res => {
+  if (!idb) return res([]);
+  try { const out = [], tx = idb.transaction("kv").objectStore("kv").openCursor();
+    tx.onsuccess = e => { const c = e.target.result; if (c) { out.push([c.key, c.value]); c.continue(); } else res(out); };
+    tx.onerror = () => res([]); } catch { res([]); }
+});
+const idbPut = (k, v) => { try { idb && idb.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch {} };
+const idbDel = k => { try { idb && idb.transaction("kv", "readwrite").objectStore("kv").delete(k); } catch {} };
+
+// ---------- sync ----------
+// Two back ends: the Claude artifact db (when running inside claude.ai) or Supabase
+// (hosted version, one walled-off space per company). Either way every change is
+// saved on the device first and queued in an outbox, so the app works with no signal.
+const CFG = window.RIGLOG_CONFIG || {};
+let db = null, sb = null, outbox = lsGet("outbox", []), flushing = false, dbReady = false;
+let acct = lsGet("acct", null);   // {userId, email, companyId, companyName, joinCode, role}
+let pullCursor = lsGet("pullCursor", "1970-01-01T00:00:00Z"), lastPullOk = 0;
+const online = () => navigator.onLine;
+const setSync = () => {
+  const el = $("#sync"); if (!el) return;
+  const linked = db || (sb && acct && acct.companyId);
+  if (!linked) { el.className = "sync loc"; el.textContent = online() ? "Saved on this device" : "Offline · saved on device"; return; }
+  if (!online() || outbox.length) { el.className = "sync off"; el.textContent = (online() ? "Syncing " : "Offline · ") + outbox.length + " to send"; return; }
+  el.className = "sync ok"; el.textContent = dbReady ? "Synced" : "Connecting…";
+};
+async function pushOne({t, id, del}) {
+  if (db) { const ref = db.collection(t).doc(id); if (del) await ref.delete(); else if (S[t][id]) await ref.set(JSON.parse(JSON.stringify(S[t][id]))); return; }
+  const o = S[t][id];
+  const row = {company_id: acct.companyId, kind: t, id, data: del || !o ? {} : JSON.parse(JSON.stringify(o)), updated_at: del || !o ? Date.now() : (o.updatedAt || Date.now()), deleted: !!del || !o};
+  const {error} = await sb.from("records").upsert(row, {onConflict: "company_id,kind,id"});
+  if (error) throw error;
+}
+async function flush() {
+  const ready = db || (sb && acct && acct.companyId);
+  if (!ready || flushing || !online()) return setSync();
+  flushing = true; setSync();
+  while (outbox.length && online()) {
+    try { await pushOne(outbox[0]); outbox.shift(); lsSet("outbox", outbox); }
+    catch (e) {
+      const code = e && (e.code || "");
+      // Bad data (Claude db) or rejected by the server rules (Supabase): drop it so the queue keeps moving.
+      if (["invalid_argument", "quota_exceeded", "42501", "23514", "22P02"].includes(code)) { outbox.shift(); lsSet("outbox", outbox); toast("Could not sync one item: " + (e.message || code)); }
+      else { if (code === "revoked" || code === "not_granted") { db = null; break; } await new Promise(r => setTimeout(r, 4000)); if (sb) break; }
+    }
+  }
+  flushing = false; setSync();
+  if (sb && outbox.length && online()) setTimeout(flush, 15000);
+}
+function save(t, o, note) {
+  o.updatedAt = Date.now(); o.updatedBy = me.name || "Unnamed";
+  if (note) { o.log = (o.log || []).concat([{at: nowStamp(), by: o.updatedBy, note}]).slice(-40); }
+  S[t][o.id] = o; idbPut(t + "/" + o.id, o);
+  outbox = outbox.filter(x => !(x.t === t && x.id === o.id)); outbox.push({t, id: o.id}); lsSet("outbox", outbox);
+  flush(); render();
+}
+function remove(t, id) {
+  delete S[t][id]; idbDel(t + "/" + id);
+  outbox = outbox.filter(x => !(x.t === t && x.id === id)); outbox.push({t, id, del: true}); lsSet("outbox", outbox);
+  flush(); render();
+}
+function mergeOne(t, id, v, deleted) {
+  if (!S[t]) return false;
+  if (outbox.some(x => x.t === t && x.id === id)) return false;   // local edit waiting to go up wins until sent
+  const cur = S[t][id];
+  if (deleted) { if (cur && (v.updatedAt || 0) >= (cur.updatedAt || 0) - 1) { delete S[t][id]; idbDel(t + "/" + id); return true; } return false; }
+  if (!cur || (v.updatedAt || 0) > (cur.updatedAt || 0)) { S[t][id] = v; idbPut(t + "/" + id, v); return true; }
+  return false;
+}
+function merge(t, snap) {
+  let changed = false;
+  snap.docChanges().forEach(ch => {
+    const d = ch.doc, id = d.id;
+    if (ch.type === "removed") { if (!outbox.some(x => x.t === t && x.id === id)) { delete S[t][id]; idbDel(t + "/" + id); changed = true; } return; }
+    changed = mergeOne(t, id, JSON.parse(JSON.stringify(d.data())), false) || changed;
+  });
+  if (changed) render();
+}
+async function pull() {
+  if (!sb || !acct || !acct.companyId || !online()) return;
+  let changed = false, more = true, cursor = pullCursor;
+  try {
+    while (more) {
+      // 5 s overlap so rows committed at the same instant are not missed; merging is idempotent.
+      const since = new Date(new Date(cursor).getTime() - 5000).toISOString();
+      const {data, error} = await sb.from("records").select("kind,id,data,updated_at,deleted,server_at")
+        .eq("company_id", acct.companyId).gt("server_at", since).order("server_at").limit(500);
+      if (error) throw error;
+      data.forEach(r => { changed = mergeOne(r.kind, r.id, Object.assign(r.data || {}, {updatedAt: r.data && r.data.updatedAt || r.updated_at}), r.deleted) || changed; });
+      if (data.length) { const last = data[data.length - 1].server_at; more = data.length === 500 && last !== cursor; cursor = last; } else more = false;
+    }
+    pullCursor = cursor; lsSet("pullCursor", pullCursor); dbReady = true; lastPullOk = Date.now();
+  } catch (e) { if (e && /JWT|token/i.test(e.message || "")) toast("Please sign in again to sync"); }
+  if (changed) render(); setSync();
+}
+async function connect() {
+  try { db = await window.claude?.use?.("db"); } catch { db = null; }
+  if (db) {
+    let pending = TYPES.length; const timer = setTimeout(() => { if (!dbReady) toast("Shared data can't be reached yet. Working from this device."); }, 10000);
+    TYPES.forEach(t => db.collection(t).onSnapshot(snap => { merge(t, snap); if (!snap.metadata.fromCache && --pending <= 0) { dbReady = true; clearTimeout(timer); } setSync(); }, () => setSync()));
+    return flush();
+  }
+  if (!CFG.supabaseUrl || !window.supabase) return setSync();   // device-only mode
+  sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {auth: {persistSession: true, autoRefreshToken: true, storageKey: "riglog-auth"}});
+  sb.auth.onAuthStateChange((ev, session) => { if (ev === "SIGNED_OUT") { acct = null; lsSet("acct", null); render(); } });
+  if (online()) await refreshAccount();
+  render(); flush(); pull();
+  setInterval(() => { if (document.visibilityState === "visible") { flush(); pull(); } }, 30000);
+}
+// Reads who is signed in and which company they belong to. Works from the saved copy when offline.
+async function refreshAccount() {
+  if (!sb) return;
+  const {data: {session}} = await sb.auth.getSession();
+  if (!session) { if (acct) { acct = null; lsSet("acct", null); } return; }
+  const {data: mem, error} = await sb.from("members").select("company_id,name,role,companies(name,join_code)").eq("user_id", session.user.id).limit(1);
+  if (error) return;   // probably offline; keep the saved copy
+  const m = mem[0];
+  const next = {userId: session.user.id, email: session.user.email, companyId: m ? m.company_id : null, companyName: m ? m.companies.name : "", joinCode: m ? m.companies.join_code : "", role: m ? m.role : "", name: m ? m.name : ""};
+  linkCompany(next);
+}
+// Called when the company link is known. Local data from another company is cleared;
+// data made on this device before signing in is uploaded to the new company.
+function linkCompany(next) {
+  const prevCo = lsGet("deviceCompany", null);
+  acct = next; lsSet("acct", acct);
+  if (!acct.companyId) return;
+  if (prevCo && prevCo !== acct.companyId) {
+    TYPES.forEach(t => { Object.keys(S[t]).forEach(id => idbDel(t + "/" + id)); S[t] = {}; });
+    outbox = []; lsSet("outbox", outbox); pullCursor = "1970-01-01T00:00:00Z"; lsSet("pullCursor", pullCursor);
+  } else if (!prevCo) {
+    TYPES.forEach(t => Object.keys(S[t]).forEach(id => { if (!outbox.some(x => x.t === t && x.id === id)) outbox.push({t, id}); }));
+    lsSet("outbox", outbox);
+  }
+  lsSet("deviceCompany", acct.companyId);
+  if (acct.name) { me = {name: acct.name, role: acct.role === "Owner" ? (me.role || "Rig Manager") : acct.role}; lsSet("me", me); }
+  if (!site && acct.companyName) { site = acct.companyName; lsSet("site", site); }
+}
+const needsAccount = () => sb && (!acct || !acct.companyId);
+async function authAction(kind) {
+  const email = val("auEmail"), pw = val("auPw"), msg = $("#auMsg");
+  const say = m => { if (msg) msg.textContent = m; };
+  if (!online()) return say("You need signal to sign in the first time. After that RigLog works offline.");
+  try {
+    if (kind === "signin") {
+      const {error} = await sb.auth.signInWithPassword({email, password: pw}); if (error) return say(error.message);
+    } else if (kind === "signup") {
+      if (pw.length < 8) return say("Use a password of at least 8 characters.");
+      const {data, error} = await sb.auth.signUp({email, password: pw, options: {emailRedirectTo: location.origin + location.pathname}});
+      if (error) return say(error.message);
+      if (!data.session) return say("Check your email and tap the confirmation link, then sign in here.");
+    } else if (kind === "create" || kind === "join") {
+      const name = val("coMe"); if (!name) return say("Enter your name. It goes on your sign-offs.");
+      const r = kind === "create" ? await sb.rpc("create_company", {p_name: val("coName"), p_member_name: name})
+                                  : await sb.rpc("join_company", {p_code: val("coCode"), p_member_name: name});
+      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message);
+    } else if (kind === "reset") {
+      if (!email) return say("Enter your email first.");
+      const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname}); return say(error ? error.message : "Password reset email sent.");
+    }
+    await refreshAccount(); render(); flush(); pull();
+  } catch (e) { say("Could not reach the server. Check your signal and try again."); }
+}
+async function signOut() {
+  if (outbox.length && !confirm(outbox.length + " changes have not been sent yet and will stay on this device. Sign out anyway?")) return;
+  try { await sb.auth.signOut(); } catch {}
+  acct = null; lsSet("acct", null); render();
+}
+function vAccount() {
+  if (!acct || !acct.userId) return `<h2>Sign in to RigLog</h2><div class="card" style="max-width:460px">
+    <p class="small mut">Your company's records are private to your company. Sign in once with signal; after that RigLog works offline and sends changes when signal returns.</p>
+    <div class="f"><label for="auEmail">Email</label><input type="text" id="auEmail" autocomplete="email" inputmode="email"></div>
+    <div class="f"><label for="auPw">Password</label><input type="password" id="auPw" autocomplete="current-password" style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);min-height:44px"></div>
+    <div class="row"><button class="btn p" data-act="auSignin">Sign in</button><button class="btn" data-act="auSignup">Create account</button><button class="btn s" data-act="auReset">Forgot password</button></div>
+    <p class="small" id="auMsg" role="status" style="margin-top:10px"></p></div>`;
+  return `<h2>Set up your company</h2><p class="small mut">Signed in as ${esc(acct.email)} · <a href="#" data-act="signOut">Sign out</a></p><div class="grid g2">
+    <div class="card"><h3 style="margin-top:0">Join your company</h3><p class="small mut">Ask your supervisor for the 8-character join code.</p>
+    <div class="f"><label for="coCode">Join code</label><input type="text" id="coCode" autocapitalize="characters"></div>
+    <div class="f"><label for="coMe">Your name (used for sign-offs)</label><input type="text" id="coMe"></div><button class="btn p" data-act="coJoin">Join</button></div>
+    <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company. You become its owner.</p>
+    <div class="f"><label for="coName">Company name</label><input type="text" id="coName"></div><button class="btn" data-act="coCreate">Create company</button></div></div>
+    <p class="small" id="auMsg" role="status" style="margin-top:10px"></p>`;
+}
+async function vTeamLoad() {
+  const box = $("#team"); if (!box || !sb || !online()) return;
+  const {data, error} = await sb.from("members").select("user_id,name,role").eq("company_id", acct.companyId).order("name");
+  if (error) return;
+  const owner = acct.role === "Owner", R = ["Owner"].concat(ROLES);
+  box.innerHTML = data.map(m => `<tr><td>${esc(m.name || "(no name)")}${m.user_id === acct.userId ? " (you)" : ""}</td><td>${owner && m.user_id !== acct.userId ? `<select data-role="${esc(m.user_id)}">${R.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td></tr>`).join("");
+}
+document.addEventListener("change", async e => {
+  const u = e.target.dataset && e.target.dataset.role; if (!u) return;
+  const {error} = await sb.rpc("set_member_role", {p_company: acct.companyId, p_user: u, p_role: e.target.value});
+  toast(error ? "Role not changed: " + error.message : "Role updated");
+});
+addEventListener("online", () => { refreshAccount().then(() => { flush(); pull(); }); }); addEventListener("offline", setSync);
+
+// ---------- domain ----------
+const eqName = id => S.equipment[id] ? S.equipment[id].tag + " · " + S.equipment[id].name : "Unknown equipment";
+const list = t => Object.values(S[t]);
+function due(p) {
+  const eq = S.equipment[p.equipmentId];
+  if (!p.interval) return {st: "n", label: "Set interval", left: null, sort: 9e9};
+  if (eq && (eq.status === "Out of service" || eq.status === "Decommissioned")) return {st: "n", label: eq.status, left: null, sort: 8e9};
+  if (p.kind === "hours") {
+    if (p.lastHours == null) return {st: "r", label: "Never done", left: -1, sort: -1e6};
+    const left = p.lastHours + p.interval - (eq ? eq.hours || 0 : 0), warn = Math.max(25, Math.round(p.interval * .1));
+    return {st: left < 0 ? "r" : left <= warn ? "a" : "g", label: left < 0 ? Math.abs(left) + " h overdue" : left + " h left", left, sort: left * 24 / 10, next: (p.lastHours + p.interval) + " h"};
+  }
+  if (!p.lastDate) return {st: "r", label: "Never done", left: -1, sort: -1e6};
+  const next = addDays(p.lastDate, p.interval), left = dayDiff(today(), next), warn = p.interval <= 1 ? 0 : Math.min(7, Math.ceil(p.interval * .2));
+  return {st: left < 0 ? "r" : left <= warn ? "a" : "g", label: left < 0 ? Math.abs(left) + " d overdue" : left === 0 ? "Due today" : left + " d left", left, sort: left, next: fmtD(next)};
+}
+const pillOf = st => ({r: "r", a: "a", g: "g", n: "n"}[st]);
+function templateNames() { return [...new Set(Object.keys(window.RIGLOG_TEMPLATES || {}).concat(list("templates").map(t => t.name)))].sort(); }
+function templateItems(name) {
+  const own = list("templates").find(t => t.name === name); if (own) return own.items;
+  return (window.RIGLOG_TEMPLATES[name] || []).map(([f, iv, a, r, c]) => ({freq: f, hours: f === "Hours" ? +iv : null, activity: a, requirement: r, acceptance: c}));
+}
+function plansFromTemplate(eqId, name) {
+  const items = templateItems(name), groups = {};
+  items.forEach(it => {
+    let key, kind = "days", interval = null, title;
+    if (it.freq === "Daily") { key = "D"; interval = 1; title = "Daily checks"; }
+    else if (it.freq === "Weekly") { key = "W"; interval = 7; title = "Weekly checks"; }
+    else if (it.hours) { key = "H" + it.hours; kind = "hours"; interval = it.hours; title = it.hours.toLocaleString() + " h service"; }
+    else { key = "P" + it.activity; interval = it.freq === "Annual" ? 365 : null; title = it.activity; }
+    (groups[key] = groups[key] || {title, kind, interval, items: []}).items.push({activity: it.activity, requirement: it.requirement, acceptance: it.acceptance});
+  });
+  return Object.values(groups).map(g => ({id: uid(), equipmentId: eqId, title: g.title, kind: g.kind, interval: g.interval, lastDate: null, lastHours: null, ptwRequired: g.kind === "hours" || !["Daily checks", "Weekly checks"].includes(g.title), items: g.items}));
+}
+const nextNo = (t, pre) => pre + "-" + String(list(t).reduce((m, o) => Math.max(m, +(String(o.no || "").split("-")[1]) || 0), 0) + 1).padStart(4, "0");
+
+// ---------- view shell ----------
+let view = "dashboard", woMode = "board", query = "";
+function go() { const h = location.hash.slice(1), prev = view; view = ["dashboard","schedule","equipment","work","permits","more"].includes(h) ? h : "dashboard"; if (prev !== view) query = ""; render(); }
+addEventListener("hashchange", go);
+function render() {
+  $("#siteName").textContent = site || "";
+  document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.v === view));
+  const v = $("#view"); const y = scrollY;
+  const gate = needsAccount(); $("#tabs").style.display = gate ? "none" : "";
+  v.innerHTML = gate ? vAccount() : ({dashboard: vDash, schedule: vSched, equipment: vEquip, work: vWork, permits: vPermits, more: vMore})[view]();
+  if (!gate && view === "more") vTeamLoad();
+  scrollTo(0, y); setSync();
+}
+const planRow = p => { const d = due(p); return `<div class="item ${d.st}" data-plan="${esc(p.id)}"><div><div class="t">${esc(p.title)}</div><div class="m">${esc(eqName(p.equipmentId))}${p.ptwRequired ? " · PTW" : ""}</div></div><div class="end"><span class="pill ${pillOf(d.st)}">${esc(d.label)}</span>${d.next ? `<div class="m">next ${esc(d.next)}</div>` : ""}</div></div>`; };
+
+function vDash() {
+  const ps = list("plans").map(p => [p, due(p)]);
+  const n = s => ps.filter(x => x[1].st === s).length;
+  const oos = list("equipment").filter(e => e.status === "Out of service").length;
+  const openWO = list("workorders").filter(w => !["Verified", "Closed"].includes(w.status)).length;
+  const activePTW = list("ptws").filter(p => ["Approved", "Active"].includes(p.status)).length;
+  const urgent = ps.filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].sort - b[1].sort).slice(0, 12);
+  const toSign = list("records").filter(r => r.status !== "Verified").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+  if (!list("equipment").length) return `<h2>Welcome to RigLog</h2><div class="card"><p>Start by adding your equipment. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><a class="btn p" href="#equipment">Add equipment</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
+  return `<h2>${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>
+  <div class="grid g4" style="margin-bottom:18px"><a class="stat r" href="#schedule"><b>${n("r")}</b><span>Overdue</span></a><a class="stat a" href="#schedule"><b>${n("a")}</b><span>Due soon</span></a>
+  <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
+  <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
+  <div><h3>Waiting for sign-off</h3><div class="list">${toSign.map(r => `<div class="item ${r.status === "Submitted" ? "a" : "n"}" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title)}</div><div class="m">${esc(eqName(r.equipmentId))} · ${esc(fmtD(r.date))}</div></div><div class="end"><span class="pill ${r.status === "Submitted" ? "a" : "b"}">${esc(r.status === "Submitted" ? "Needs supervisor" : "Needs rig manager")}</span></div></div>`).join("") || `<div class="empty">All records signed off.</div>`}</div>
+  <h3>Permits</h3><p class="mut">${activePTW} approved or active · <a href="#permits">open permits</a></p></div></div>`;
+}
+function vSched() {
+  const f = vSched.f || "all";
+  let ps = list("plans").map(p => [p, due(p)]).sort((a, b) => a[1].sort - b[1].sort);
+  if (f !== "all") ps = ps.filter(x => x[1].st === f);
+  if (query) ps = ps.filter(x => (x[0].title + " " + eqName(x[0].equipmentId)).toLowerCase().includes(query.toLowerCase()));
+  return `<h2>Maintenance schedule</h2><div class="row" style="margin-bottom:12px"><div class="seg">${[["all","All"],["r","Overdue"],["a","Due soon"],["g","OK"],["n","Not set"]].map(([k, l]) => `<button data-sf="${k}" class="${f === k ? "on" : ""}">${l}</button>`).join("")}</div>
+  <input type="search" id="q" placeholder="Search task or equipment" value="${esc(query)}" style="max-width:300px"></div>
+  <div class="list">${ps.map(x => planRow(x[0])).join("") || `<div class="empty">No tasks here.</div>`}</div>
+  <p class="small mut">Due soon = within 20% of the interval (up to 7 days) or within 10% of the hours (at least 25 h). Daily checks turn amber on the day they are due.</p>`;
+}
+function vEquip() {
+  let es = list("equipment").sort((a, b) => a.tag.localeCompare(b.tag, undefined, {numeric: true}));
+  if (query) es = es.filter(e => (e.tag + e.name + e.type).toLowerCase().includes(query.toLowerCase()));
+  const stc = s => s === "In service" ? "g" : s === "Out of service" ? "r" : s === "Under maintenance" ? "a" : "n";
+  return `<h2>Equipment</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newEq">Add equipment</button><input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:260px"></div>
+  ${es.length ? `<div class="scroll"><table class="stack"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Status</th><th class="n">Hours</th><th>Next due</th></tr></thead><tbody>
+  ${es.map(e => { const ps = list("plans").filter(p => p.equipmentId === e.id).map(due).sort((a, b) => a.sort - b.sort)[0];
+    return `<tr data-eq="${esc(e.id)}" style="cursor:pointer"><td><b>${esc(e.tag)}</b></td><td>${esc(e.name)}${e.demo ? ' <span class="pill n">sample</span>' : ""}</td><td>${esc(e.type)}</td><td><span class="pill ${stc(e.status)}">${esc(e.status)}</span></td><td class="n">${esc((e.hours || 0).toLocaleString())}</td><td>${ps ? `<span class="pill ${pillOf(ps.st)}">${esc(ps.label)}</span>` : ""}</td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty">No equipment yet.</div>`}`;
+}
+function vWork() {
+  let ws = list("workorders").sort((a, b) => (b.no || "").localeCompare(a.no || ""));
+  if (query) ws = ws.filter(w => (w.no + w.description + eqName(w.equipmentId)).toLowerCase().includes(query.toLowerCase()));
+  const pc = p => p === "High" ? "r" : p === "Medium" ? "a" : "n";
+  const card = w => `<div class="wo" data-wo="${esc(w.id)}"><div class="row"><b>${esc(w.no)}</b><span class="sp"></span><span class="pill ${pc(w.priority)}">${esc(w.priority)}</span></div><div>${esc(w.description)}</div><div class="m small mut">${esc(eqName(w.equipmentId))}</div></div>`;
+  return `<h2>Work orders</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newWO">New work order</button><div class="seg"><button data-wm="board" class="${woMode === "board" ? "on" : ""}">Board</button><button data-wm="table" class="${woMode === "table" ? "on" : ""}">Table</button></div><input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:240px"></div>
+  ${woMode === "board" ? `<div class="board">${WO_STATUS.map(s => { const c = ws.filter(w => w.status === s); return `<div class="col"><h3>${esc(s)} <span class="mut">${c.length}</span></h3>${c.map(card).join("")}</div>`; }).join("")}</div>`
+  : `<div class="scroll"><table class="stack"><thead><tr><th>No.</th><th>Date</th><th>Equipment</th><th>Type</th><th>Description</th><th>Priority</th><th>Status</th><th>Result</th></tr></thead><tbody>${ws.map(w => `<tr data-wo="${esc(w.id)}" style="cursor:pointer"><td><b>${esc(w.no)}</b></td><td>${esc(fmtD(w.date))}</td><td>${esc(eqName(w.equipmentId))}</td><td>${esc(w.type)}</td><td>${esc(w.description)}</td><td>${esc(w.priority)}</td><td>${esc(w.status)}</td><td>${esc(w.result || "")}</td></tr>`).join("")}</tbody></table></div>`}`;
+}
+function vPermits() {
+  const pc = s => ({Requested: "n", Approved: "b", Active: "a", Suspended: "r", Closed: "g", Cancelled: "n"}[s]);
+  const ps = list("ptws").sort((a, b) => (b.no || "").localeCompare(a.no || ""));
+  return `<h2>Permits to work</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newPTW">Raise permit</button></div>
+  <div class="list">${ps.map(p => `<div class="item ${p.status === "Active" ? "a" : p.status === "Suspended" ? "r" : "n"}" data-ptw="${esc(p.id)}"><div><div class="t">${esc(p.no)} · ${esc((p.types || []).join(", ") || "Permit")}</div><div class="m">${esc(eqName(p.equipmentId))} · ${esc(p.description || "")}</div></div><div class="end"><span class="pill ${pc(p.status)}">${esc(p.status)}</span><div class="m">${esc(fmtD(p.date))}</div></div></div>`).join("") || `<div class="empty">No permits yet.</div>`}</div>`;
+}
+function vMore() {
+  const tpl = list("templates");
+  return `<h2>More</h2><div class="grid g2">
+  ${sb && acct ? `<div class="card"><h3 style="margin-top:0">Company</h3><p><b>${esc(acct.companyName)}</b><br><span class="small mut">Signed in as ${esc(acct.email)} · ${esc(acct.role)}</span></p>
+  <p class="small">Join code for your crew: <b class="cond" style="font-size:20px;letter-spacing:.08em">${esc(acct.joinCode)}</b></p>
+  <div class="scroll"><table><thead><tr><th>Member</th><th>Role</th></tr></thead><tbody id="team"><tr><td colspan="2" class="small mut">${online() ? "Loading…" : "Team list needs signal"}</td></tr></tbody></table></div>
+  <div class="row" style="margin-top:10px"><button class="btn" data-act="signOut">Sign out</button></div></div>` : ""}
+  <div class="card"><h3 style="margin-top:0">You</h3><div class="f"><label for="meName">Your name (used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}"></div>
+  <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
+  <div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div><button class="btn p" data-act="saveMe">Save</button></div>
+  <div class="card"><h3 style="margin-top:0">Export</h3><p class="small mut">Everything as one Excel workbook (equipment, schedule, work orders, permits, inspection records).</p><div class="row"><button class="btn" data-act="xlsx">Excel workbook</button><button class="btn" data-act="backup">Backup (JSON)</button><button class="btn" data-act="restore">Restore backup</button></div></div>
+  <div class="card"><h3 style="margin-top:0">Checklist library</h3><p class="small mut">${templateNames().length} equipment types available. Import your own library as CSV with columns: equipment, frequency (Daily / Weekly / Hours/Periodic), interval, activity, requirement, acceptance.</p>
+  <div class="row"><button class="btn" data-act="importLib">Import CSV library</button>${tpl.length ? `<span class="small mut">${tpl.length} imported</span>` : ""}</div></div>
+  <div class="card"><h3 style="margin-top:0">Data</h3><p class="small mut">Records save on this device first and sync when there is signal. Pending: ${outbox.length}.</p><div class="row"><button class="btn" data-act="demo">Load sample data</button><button class="btn d" data-act="clearDemo">Remove sample data</button></div></div></div>
+  <p class="small mut" style="margin-top:18px">Status codes: ${CODES.map(c => `<b>${c[0] === "NA" ? "N/A" : c[0]}</b> ${c[1]}`).join(" · ")}</p>`;
+}
+
+// ---------- sheets (forms) ----------
+const open = h => { const pn = $("#panel"); pn._rec = pn._wo = pn._ptwMeta = pn._ptw = null; pn.innerHTML = h; $("#sheet").classList.add("on"); $("#panel").scrollIntoView(); initPads(); };
+const close = () => $("#sheet").classList.remove("on");
+const head = (t, extra = "") => `<header><h2>${esc(t)}</h2><span class="sp"></span>${extra}<button class="btn" data-act="close" aria-label="Close">Close</button></header>`;
+const sel = (id, opts, v) => `<select id="${id}">${opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+const eqSel = (id, v) => `<select id="${id}"><option value="">Choose equipment</option>${list("equipment").sort((a, b) => a.tag.localeCompare(b.tag, undefined, {numeric: true})).map(e => `<option value="${esc(e.id)}" ${e.id === v ? "selected" : ""}>${esc(e.tag + " · " + e.name)}</option>`).join("")}</select>`;
+const chks = (name, opts, on = []) => `<div class="chks">${opts.map(o => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(o)}" ${on.includes(o) ? "checked" : ""}>${esc(o)}</label>`).join("")}</div>`;
+const getChks = name => [...document.querySelectorAll(`input[name="${name}"]:checked`)].map(i => i.value);
+const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : ""; };
+const sigBox = (key, role, s) => `<div class="sigbox"><label>${esc(role)}</label>${s ? `<img class="sigimg" src="${esc(s.img)}" alt="Signature"><div class="small">${esc(s.name)} · ${esc(s.at)}</div>` : `<canvas class="sig" data-pad="${key}"></canvas><div class="row" style="margin-top:6px"><input type="text" id="sn_${key}" placeholder="Name" value="${esc(me.name)}" style="flex:1"><button class="btn s" data-clear="${key}">Clear</button><button class="btn s p" data-sign="${key}">Sign</button></div>`}</div>`;
+const pads = {};
+function initPads() {
+  document.querySelectorAll("canvas[data-pad]").forEach(c => {
+    const r = c.getBoundingClientRect(); c.width = r.width * 2; c.height = r.height * 2;
+    const x = c.getContext("2d"); x.lineWidth = 4; x.lineCap = "round"; x.strokeStyle = "#111"; let dn = false; pads[c.dataset.pad] = {c, used: false};
+    const pt = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) * 2, (e.clientY - b.top) * 2]; };
+    c.onpointerdown = e => { dn = true; c.setPointerCapture(e.pointerId); x.beginPath(); x.moveTo(...pt(e)); };
+    c.onpointermove = e => { if (!dn) return; x.lineTo(...pt(e)); x.stroke(); pads[c.dataset.pad].used = true; };
+    c.onpointerup = () => dn = false;
+  });
+}
+function takeSig(key) {
+  const p = pads[key]; const name = val("sn_" + key);
+  if (!p || !p.used) { toast("Sign in the box first"); return null; }
+  if (!name) { toast("Type the signer's name"); return null; }
+  const sm = document.createElement("canvas"); sm.width = 300; sm.height = 100; sm.getContext("2d").drawImage(p.c, 0, 0, 300, 100);
+  return {name, at: nowStamp(), img: sm.toDataURL("image/png")};
+}
+
+function eqForm(e) {
+  const isNew = !e; e = e || {id: uid(), status: "In service", criticality: "Medium", hours: 0};
+  open(head(isNew ? "Add equipment" : e.tag + " · " + e.name) + `<div class="grid g2">
+  <div class="f"><label for="e_tag">Equipment ID</label><input type="text" id="e_tag" value="${esc(e.tag)}" placeholder="e.g. MP-01"></div>
+  <div class="f"><label for="e_name">Name</label><input type="text" id="e_name" value="${esc(e.name)}" placeholder="e.g. Mud Pump No. 1"></div>
+  <div class="f"><label for="e_type">Equipment type (sets its checklists)</label>${isNew ? sel("e_type", templateNames(), e.type) : `<input type="text" id="e_type" value="${esc(e.type)}" disabled>`}</div>
+  <div class="f"><label for="e_status">Status</label>${sel("e_status", EQ_STATUS, e.status)}</div>
+  <div class="f"><label for="e_hours">Current operating hours</label><input type="number" id="e_hours" value="${esc(e.hours ?? 0)}" inputmode="numeric"></div>
+  <div class="f"><label for="e_crit">Criticality</label>${sel("e_crit", ["High", "Medium", "Low"], e.criticality)}</div>
+  <div class="f"><label for="e_make">Manufacturer / model</label><input type="text" id="e_make" value="${esc(e.make)}"></div>
+  <div class="f"><label for="e_serial">Serial no.</label><input type="text" id="e_serial" value="${esc(e.serial)}"></div>
+  <div class="f"><label for="e_cert">Certification due</label><input type="date" id="e_cert" value="${esc(e.certDue)}"></div>
+  <div class="f"><label for="e_loc">Location</label><input type="text" id="e_loc" value="${esc(e.location)}"></div></div>
+  <div class="row"><button class="btn p" data-act="saveEq" data-id="${esc(e.id)}" data-new="${isNew ? 1 : ""}">Save</button>${isNew ? "" : `<button class="btn" data-act="hours" data-id="${esc(e.id)}">Log hours</button><button class="btn d" data-act="delEq" data-id="${esc(e.id)}">Delete</button>`}</div>
+  ${isNew ? "" : `<h3>Maintenance tasks</h3><div class="list">${list("plans").filter(p => p.equipmentId === e.id).sort((a, b) => due(a).sort - due(b).sort).map(planRow).join("")}</div>
+  <h3>History</h3><div class="list">${list("records").filter(r => r.equipmentId === e.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15).map(r => `<div class="item n" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title)}</div><div class="m">${esc(fmtD(r.date))} · ${esc(r.status)}</div></div></div>`).join("") || `<div class="empty">No records yet.</div>`}</div>`}`);
+}
+function planSheet(p) {
+  const d = due(p), eq = S.equipment[p.equipmentId] || {};
+  const ptws = list("ptws").filter(x => x.equipmentId === p.equipmentId && ["Approved", "Active"].includes(x.status));
+  open(head(p.title, `<span class="pill ${pillOf(d.st)}">${esc(d.label)}</span>`) + `<p class="mut">${esc(eqName(p.equipmentId))} · every ${esc(p.interval ?? "?")} ${p.kind === "hours" ? "operating hours" : "days"} · last done ${esc(p.kind === "hours" ? (p.lastHours != null ? p.lastHours + " h" : "never") : (p.lastDate ? fmtD(p.lastDate) : "never"))}</p>
+  <details style="margin-bottom:12px"><summary class="small">Edit interval or last done${p.baseline ? " (starts from the day it was added)" : ""}</summary><div class="row" style="margin-top:8px">${sel("p_kind", ["days", "hours"], p.kind)}<input type="number" id="p_int" value="${esc(p.interval ?? "")}" placeholder="Interval" style="max-width:120px"><label class="small">Last done <input type="date" id="p_ld" value="${esc(p.lastDate)}" style="max-width:170px"></label>${p.kind === "hours" ? `<label class="small">at hours <input type="number" id="p_lh" value="${esc(p.lastHours)}" style="max-width:120px"></label>` : ""}<label class="chk"><input type="checkbox" id="p_ptw" ${p.ptwRequired ? "checked" : ""}>Needs PTW</label><button class="btn s" data-act="savePlan" data-id="${esc(p.id)}">Save</button></div></details>
+  <div class="f"><label for="r_hours">Hour meter reading now</label><input type="number" id="r_hours" value="${esc(eq.hours ?? "")}" style="max-width:200px"></div>
+  ${p.ptwRequired ? `<div class="f"><label for="r_ptw">Permit to work</label>${ptws.length ? `<select id="r_ptw">${ptws.map(x => `<option value="${esc(x.id)}">${esc(x.no + " · " + x.status)}</option>`).join("")}</select>` : `<div class="row"><span class="pill r">No approved permit for this equipment</span><button class="btn s" data-act="newPTW" data-eq="${esc(p.equipmentId)}">Raise permit</button></div>`}</div>` : ""}
+  <h3>Checklist</h3>${p.items.map((it, i) => `<div class="ck" data-i="${i}"><div class="a">${i + 1}. ${esc(it.activity)}</div><div class="q">${esc(it.requirement)}</div><div class="q"><b>Accept if:</b> ${esc(it.acceptance)}</div>
+  <div class="codes">${CODES.map(c => `<button data-c="${c[0]}" title="${c[1]}">${c[0] === "NA" ? "N/A" : c[0]}</button>`).join("")}</div><input type="text" class="note" placeholder="Note (optional)"></div>`).join("")}
+  <div class="row" style="margin:10px 0"><button class="btn s" data-act="allS">Mark the rest S</button></div>
+  <div class="grid g2"><div class="f"><label for="r_find">Findings / condition</label><textarea id="r_find"></textarea></div><div class="f"><label for="r_corr">Corrective action</label><textarea id="r_corr"></textarea></div></div>
+  <div class="f"><label for="r_parts">Parts / consumables used</label><input type="text" id="r_parts"></div>
+  ${sigBox("tech", "Technician", null)}
+  <div class="row" style="margin-top:14px"><button class="btn p" data-act="submitRec" data-id="${esc(p.id)}">Submit for supervisor sign-off</button></div>`);
+}
+function recSheet(r) {
+  const canSup = !r.sig.sup, canMgr = r.sig.sup && !r.sig.mgr;
+  open(head(r.title, `<span class="pill ${r.status === "Verified" ? "g" : "a"}">${esc(r.status)}</span><button class="btn" data-act="pdfRec" data-id="${esc(r.id)}">PDF</button>`) + `<p class="mut">${esc(eqName(r.equipmentId))} · ${esc(fmtD(r.date))} · hours ${esc(r.hours ?? "")}${r.ptwNo ? " · " + esc(r.ptwNo) : ""}</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Activity</th><th>Status</th><th>Note</th></tr></thead><tbody>${r.items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.activity)}</td><td><b>${esc(it.code === "NA" ? "N/A" : it.code)}</b></td><td>${esc(it.note || "")}</td></tr>`).join("")}</tbody></table></div>
+  <p><b>Findings:</b> ${esc(r.findings || "None")}<br><b>Corrective action:</b> ${esc(r.corrective || "None")}<br><b>Parts:</b> ${esc(r.parts || "None")}</p>
+  <div class="grid g3">${sigBox("tech", "Technician", r.sig.tech)}${canSup ? sigBox("sup", "Supervisor", null) : sigBox("sup", "Supervisor", r.sig.sup)}${r.sig.sup ? (canMgr ? sigBox("mgr", "Rig manager verification", null) : sigBox("mgr", "Rig manager verification", r.sig.mgr)) : `<div class="sigbox mut small">Rig manager signs after the supervisor.</div>`}</div>`);
+  $("#panel")._rec = r.id;
+}
+function woForm(w) {
+  const isNew = !w; w = w || {id: uid(), no: nextNo("workorders", "WO"), date: today(), type: "Corrective", priority: "Medium", status: "Open"};
+  open(head(isNew ? "New work order" : w.no, isNew ? "" : `<button class="btn" data-act="pdfWO" data-id="${esc(w.id)}">PDF</button>`) + `<div class="grid g2">
+  <div class="f"><label for="w_eq">Equipment</label>${eqSel("w_eq", w.equipmentId)}</div><div class="f"><label for="w_type">Type</label>${sel("w_type", ["Preventive", "Corrective", "Breakdown", "Inspection", "Certification"], w.type)}</div>
+  <div class="f"><label for="w_pri">Priority</label>${sel("w_pri", ["High", "Medium", "Low"], w.priority)}</div><div class="f"><label for="w_st">Status</label>${sel("w_st", WO_STATUS, w.status)}</div>
+  <div class="f"><label for="w_res">Result code</label>${sel("w_res", ["", "S", "M", "D", "CA", "OOS", "N/A"], w.result || "")}</div><div class="f"><label for="w_asg">Assigned to</label><input type="text" id="w_asg" value="${esc(w.assignee)}"></div>
+  <div class="f"><label for="w_ptw">PTW no.</label><input type="text" id="w_ptw" value="${esc(w.ptwNo)}"></div><div class="f"><label for="w_down">Downtime hours</label><input type="number" id="w_down" value="${esc(w.downtime)}"></div></div>
+  <div class="f"><label for="w_desc">Description</label><textarea id="w_desc">${esc(w.description)}</textarea></div>
+  <div class="grid g2"><div class="f"><label for="w_find">Findings</label><textarea id="w_find">${esc(w.findings)}</textarea></div><div class="f"><label for="w_corr">Corrective action</label><textarea id="w_corr">${esc(w.corrective)}</textarea></div></div>
+  <div class="grid g2"><div class="f"><label for="w_parts">Parts / consumables</label><input type="text" id="w_parts" value="${esc(w.parts)}"></div><div class="f"><label for="w_lab">Labour hours</label><input type="number" id="w_lab" value="${esc(w.labour)}"></div></div>
+  <div class="row"><button class="btn p" data-act="saveWO" data-id="${esc(w.id)}">Save</button>${isNew ? "" : `<button class="btn d" data-act="delWO" data-id="${esc(w.id)}">Delete</button>`}</div>
+  ${(w.log || []).length ? `<h3>Activity</h3><p class="small mut">${w.log.slice().reverse().map(l => esc(l.at + " · " + l.by + " · " + l.note)).join("<br>")}</p>` : ""}`);
+  $("#panel")._wo = {no: w.no, date: w.date, isNew};
+}
+function ptwForm(p, eqId) {
+  const isNew = !p; p = p || {id: uid(), no: nextNo("ptws", "PTW"), date: today(), status: "Requested", equipmentId: eqId || "", types: [], hazards: [], precautions: [], ppe: [], isolations: [], gas: [], sig: {}, closeout: []};
+  const lock = !["Requested"].includes(p.status);
+  const iso = (p.isolations.length ? p.isolations : [{}, {}]).map((r, i) => `<tr>${["energy", "point", "tag", "by", "verified"].map(k => `<td><input type="text" data-iso="${i}" data-k="${k}" value="${esc(r[k])}"></td>`).join("")}</tr>`).join("");
+  const gas = (p.gas.length ? p.gas : [{}]).map((r, i) => `<tr>${["time", "o2", "lel", "h2s", "co", "by"].map(k => `<td><input type="text" data-gas="${i}" data-k="${k}" value="${esc(r[k])}"></td>`).join("")}</tr>`).join("");
+  open(head(p.no, `<span class="pill b">${esc(p.status)}</span>${isNew ? "" : `<button class="btn" data-act="pdfPTW" data-id="${esc(p.id)}">PDF</button>`}`) + `<p class="small mut">No work may start until this permit is approved and the precautions are in place.</p>
+  <h3>1. Work details</h3><div class="grid g2"><div class="f"><label for="t_eq">Equipment</label>${eqSel("t_eq", p.equipmentId)}</div><div class="f"><label for="t_loc">Location / area</label><input type="text" id="t_loc" value="${esc(p.location)}"></div>
+  <div class="f"><label for="t_from">Valid from</label><input type="datetime-local" id="t_from" value="${esc(p.validFrom)}"></div><div class="f"><label for="t_to">Valid to</label><input type="datetime-local" id="t_to" value="${esc(p.validTo)}"></div>
+  <div class="f"><label for="t_jsa">JSA / risk assessment ref.</label><input type="text" id="t_jsa" value="${esc(p.jsa)}"></div><div class="f"><label for="t_wo">Linked work order</label><input type="text" id="t_wo" value="${esc(p.woNo)}"></div></div>
+  <div class="f"><label for="t_desc">Description of work</label><textarea id="t_desc">${esc(p.description)}</textarea></div>
+  <h3>2. Permit type</h3>${chks("types", PTW_TYPES, p.types)}<h3>3. Hazards</h3>${chks("hazards", HAZARDS, p.hazards)}<h3>4. Precautions</h3>${chks("prec", PRECAUTIONS, p.precautions)}
+  <h3>5. Energy isolation (LOTO)</h3><div class="scroll"><table><thead><tr><th>Energy</th><th>Isolation point</th><th>Lock / tag no.</th><th>Isolated by</th><th>Verified by</th></tr></thead><tbody>${iso}</tbody></table></div><button class="btn s" data-act="addIso">Add row</button>
+  <h3>6. Gas test</h3><div class="scroll"><table><thead><tr><th>Time</th><th>O2 %</th><th>LEL %</th><th>H2S ppm</th><th>CO ppm</th><th>Tested by</th></tr></thead><tbody>${gas}</tbody></table></div><button class="btn s" data-act="addGas">Add row</button>
+  <h3>7. PPE</h3>${chks("ppe", PPE, p.ppe)}
+  <div class="row" style="margin:14px 0"><button class="btn p" data-act="savePTW" data-id="${esc(p.id)}">Save permit</button></div>
+  ${isNew ? `<p class="small mut">Save first, then collect signatures.</p>` : `<h3>8. Authorisation</h3><div class="grid g3">${sigBox("perf", "Performing authority", p.sig.perf)}${sigBox("iss", "Issuing authority", p.sig.iss)}${sigBox("appr", "Approving authority", p.sig.appr)}</div>
+  <div class="row" style="margin-top:12px">${p.status === "Approved" ? `<button class="btn p" data-act="ptwSt" data-st="Active">Start work (activate)</button>` : ""}${p.status === "Active" ? `<button class="btn" data-act="ptwSt" data-st="Suspended">Suspend</button>` : ""}${p.status === "Suspended" ? `<button class="btn" data-act="ptwSt" data-st="Active">Resume</button>` : ""}${["Requested", "Approved"].includes(p.status) ? `<button class="btn d" data-act="ptwSt" data-st="Cancelled">Cancel permit</button>` : ""}</div>
+  ${["Active", "Suspended", "Closed"].includes(p.status) ? `<h3>9. Close-out</h3>${chks("close", CLOSEOUT, p.closeout)}<div class="grid g2" style="margin-top:10px">${sigBox("cperf", "Performing authority (work complete)", p.sig.cperf)}${sigBox("ciss", "Issuing authority (permit closed)", p.sig.ciss)}</div>${p.status !== "Closed" ? `<button class="btn p" style="margin-top:12px" data-act="ptwClose">Close permit</button>` : ""}` : ""}`}
+  ${(p.log || []).length ? `<h3>Activity</h3><p class="small mut">${p.log.slice().reverse().map(l => esc(l.at + " · " + l.by + " · " + l.note)).join("<br>")}</p>` : ""}`);
+  $("#panel")._ptwMeta = {id: p.id, isNew, lock};
+  $("#panel")._ptw = p;
+}
+function readPTW(p) {
+  const rows = (attr, keys) => { const out = []; document.querySelectorAll(`input[data-${attr}]`).forEach(i => { const n = +i.dataset[attr]; (out[n] = out[n] || {})[i.dataset.k] = i.value.trim(); }); return out.filter(r => r && keys.some(k => r[k])); };
+  return Object.assign(p, {equipmentId: val("t_eq"), location: val("t_loc"), validFrom: val("t_from"), validTo: val("t_to"), jsa: val("t_jsa"), woNo: val("t_wo"), description: val("t_desc"),
+    types: getChks("types"), hazards: getChks("hazards"), precautions: getChks("prec"), ppe: getChks("ppe"),
+    isolations: rows("iso", ["energy", "point", "tag", "by", "verified"]), gas: rows("gas", ["time", "o2", "lel", "h2s", "co", "by"])});
+}
+
+// ---------- actions ----------
+document.addEventListener("input", e => { if (e.target.id === "q") { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
+  if (!t) { if (e.target.id === "sheet") close(); return; }
+  if (t.dataset.c) { const box = t.parentElement; box.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === t)); return; }
+  if (t.dataset.clear) { const p = pads[t.dataset.clear]; p.c.getContext("2d").clearRect(0, 0, p.c.width, p.c.height); p.used = false; return; }
+  if (t.dataset.sign) return sign(t.dataset.sign);
+  if (t.dataset.sf) { vSched.f = t.dataset.sf; return render(); }
+  if (t.dataset.wm) { woMode = t.dataset.wm; return render(); }
+  const a = t.dataset.act;
+  if (!a) {
+    if (t.dataset.plan) return planSheet(S.plans[t.dataset.plan]);
+    if (t.dataset.eq) return eqForm(S.equipment[t.dataset.eq]);
+    if (t.dataset.wo) return woForm(S.workorders[t.dataset.wo]);
+    if (t.dataset.ptw) return ptwForm(S.ptws[t.dataset.ptw]);
+    if (t.dataset.rec) return recSheet(S.records[t.dataset.rec]);
+  }
+  const id = t.dataset.id;
+  switch (a) {
+    case "close": return close();
+    case "newEq": return eqForm(null);
+    case "newWO": return woForm(null);
+    case "newPTW": return ptwForm(null, t.dataset.eq);
+    case "saveMe": me = {name: val("meName"), role: val("meRole")}; site = val("siteIn"); lsSet("me", me); lsSet("site", site);
+      if (sb && acct && acct.companyId && online()) { sb.from("members").update({name: me.name}).eq("company_id", acct.companyId).eq("user_id", acct.userId).then(() => {}); acct.name = me.name; lsSet("acct", acct); }
+      toast("Saved"); return render();
+    case "auSignin": return authAction("signin");
+    case "auSignup": return authAction("signup");
+    case "auReset": return authAction("reset");
+    case "coJoin": return authAction("join");
+    case "coCreate": return authAction("create");
+    case "signOut": e.preventDefault(); return signOut();
+    case "saveEq": {
+      const tag = val("e_tag"), name = val("e_name"); if (!tag || !name) return toast("Equipment ID and name are needed");
+      const isNew = !!t.dataset.new, cur = S.equipment[id] || {id};
+      const eq = Object.assign(cur, {tag, name, status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc")});
+      if (isNew) { eq.type = val("e_type"); save("equipment", eq, "Added"); plansFromTemplate(eq.id, eq.type).forEach(p => { p.lastDate = today(); p.lastHours = eq.hours; p.baseline = true; save("plans", p); }); toast("Added with its maintenance tasks"); }
+      else save("equipment", eq, "Edited");
+      return close();
+    }
+    case "delEq": if (t.dataset.sure) { list("plans").filter(p => p.equipmentId === id).forEach(p => remove("plans", p.id)); remove("equipment", id); close(); return toast("Deleted"); }
+      t.dataset.sure = 1; t.textContent = "Tap again to delete with its tasks"; return;
+    case "hours": { const v = num(val("e_hours")); if (v == null) return; const eq = S.equipment[id]; eq.hours = v; eq.hoursAt = today(); save("equipment", eq, "Hours logged: " + v); return toast("Hours logged"); }
+    case "savePlan": { const p = S.plans[id]; p.kind = val("p_kind"); p.interval = num(val("p_int")); p.ptwRequired = $("#p_ptw").checked; if (val("p_ld")) p.lastDate = val("p_ld"); if ($("#p_lh")) p.lastHours = num(val("p_lh")); p.baseline = false; save("plans", p, "Schedule edited"); return planSheet(p); }
+    case "allS": document.querySelectorAll(".ck .codes").forEach(c => { if (!c.querySelector(".on")) c.querySelector('[data-c="S"]').classList.add("on"); }); return;
+    case "submitRec": return submitRec(S.plans[id]);
+    case "saveWO": {
+      const meta = $("#panel")._wo, cur = S.workorders[id] || {id, no: meta.no, date: meta.date};
+      if (!val("w_eq") || !val("w_desc")) return toast("Choose equipment and describe the work");
+      const before = cur.status;
+      Object.assign(cur, {equipmentId: val("w_eq"), type: val("w_type"), priority: val("w_pri"), status: val("w_st"), result: val("w_res"), assignee: val("w_asg"), ptwNo: val("w_ptw"), downtime: num(val("w_down")), description: val("w_desc"), findings: val("w_find"), corrective: val("w_corr"), parts: val("w_parts"), labour: num(val("w_lab"))});
+      if (["Completed", "Verified", "Closed"].includes(cur.status) && !cur.completed) cur.completed = today();
+      save("workorders", cur, meta.isNew ? "Created" : before !== cur.status ? "Status: " + before + " → " + cur.status : "Edited"); toast("Saved"); return close();
+    }
+    case "delWO": if (t.dataset.sure) { remove("workorders", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
+    case "addIso": case "addGas": { const p = readPTW($("#panel")._ptw); (a === "addIso" ? p.isolations : p.gas).push({}); return ptwForm(p); }
+    case "savePTW": { const meta = $("#panel")._ptwMeta, p = readPTW($("#panel")._ptw); if (!p.equipmentId || !p.description) return toast("Choose equipment and describe the work"); if (!p.types.length) return toast("Tick at least one permit type");
+      save("ptws", p, meta.isNew ? "Raised" : "Edited"); toast("Permit saved"); return ptwForm(S.ptws[p.id]); }
+    case "ptwSt": { const p = S.ptws[$("#panel")._ptwMeta.id], st = t.dataset.st; const b = p.status; p.status = st; save("ptws", p, b + " → " + st); return ptwForm(p); }
+    case "ptwClose": { const p = S.ptws[$("#panel")._ptwMeta.id]; p.closeout = getChks("close");
+      if (p.closeout.length < CLOSEOUT.length) return toast("Tick every close-out item first");
+      if (!p.sig.cperf || !p.sig.ciss) return toast("Both close-out signatures are needed");
+      p.status = "Closed"; p.closedAt = nowStamp(); save("ptws", p, "Closed"); toast("Permit closed"); return ptwForm(p); }
+    case "demo": loadDemo(); return toast("Sample data loaded");
+    case "clearDemo": TYPES.forEach(tt => list(tt).filter(o => o.demo).forEach(o => remove(tt, o.id))); return toast("Sample data removed");
+    case "xlsx": return exportXlsx();
+    case "backup": return download("riglog-backup-" + today() + ".json", new Blob([JSON.stringify(S, null, 1)], {type: "application/json"}));
+    case "restore": return pickFile(".json", async f => { try { const d = JSON.parse(await f.text()); let n = 0; TYPES.forEach(tt => Object.values(d[tt] || {}).forEach(o => { if (o && o.id) { save(tt, o); n++; } })); toast(n + " items restored"); } catch { toast("That file is not a RigLog backup"); } });
+    case "importLib": return pickFile(".csv", async f => importLibrary(await f.text()));
+    case "pdfRec": return pdfRecord(S.records[id]);
+    case "pdfWO": return pdfWO(S.workorders[id]);
+    case "pdfPTW": return pdfPTW(S.ptws[id]);
+  }
+});
+function sign(key) {
+  const s = takeSig(key); if (!s) return;
+  const panel = $("#panel");
+  if (panel._rec) {
+    const r = S.records[panel._rec]; r.sig[key] = s;
+    r.status = r.sig.mgr ? "Verified" : r.sig.sup ? "Supervisor signed" : "Submitted";
+    save("records", r, (key === "sup" ? "Supervisor" : "Rig manager") + " signed: " + s.name); return recSheet(r);
+  }
+  if (panel._ptwMeta) {
+    const p = S.ptws[panel._ptwMeta.id]; p.sig[key] = s;
+    if (p.status === "Requested" && p.sig.perf && p.sig.iss && p.sig.appr) p.status = "Approved";
+    save("ptws", p, "Signed by " + s.name + " (" + key + ")"); return ptwForm(p);
+  }
+  pads[key].signed = s; const box = pads[key].c.closest(".sigbox"); box.innerHTML = `<label>Technician</label><img class="sigimg" src="${s.img}" alt="Signature"><div class="small">${esc(s.name)} · ${esc(s.at)}</div>`;
+}
+function submitRec(p) {
+  const eq = S.equipment[p.equipmentId];
+  const items = [...document.querySelectorAll(".ck")].map(el => ({...p.items[+el.dataset.i], code: el.querySelector(".codes .on")?.dataset.c || "", note: el.querySelector(".note").value.trim()}));
+  const miss = items.filter(i => !i.code).length; if (miss) return toast(miss + " item(s) still need a status code");
+  const tech = pads.tech && pads.tech.signed; if (!tech) return toast("Technician must sign before submitting");
+  let ptw = null; if (p.ptwRequired) { const pid = val("r_ptw"); ptw = pid && S.ptws[pid]; if (!ptw) return toast("This task needs an approved permit to work"); }
+  const hours = num(val("r_hours"));
+  const r = {id: uid(), planId: p.id, equipmentId: p.equipmentId, title: p.title, date: today(), hours, ptwNo: ptw ? ptw.no : "", items, findings: val("r_find"), corrective: val("r_corr"), parts: val("r_parts"), sig: {tech}, status: "Submitted", demo: p.demo};
+  save("records", r, "Submitted by " + tech.name);
+  p.lastDate = today(); if (hours != null) p.lastHours = hours; else if (p.kind === "hours") p.lastHours = eq ? eq.hours : null; save("plans", p, "Done");
+  if (eq && hours != null && hours > (eq.hours || 0)) { eq.hours = hours; eq.hoursAt = today(); }
+  const bad = items.filter(i => ["D", "CA", "OOS"].includes(i.code));
+  const oos = bad.some(i => i.code === "OOS");
+  if (bad.length) {
+    save("workorders", {id: uid(), no: nextNo("workorders", "WO"), date: today(), equipmentId: p.equipmentId, type: "Corrective", priority: oos ? "High" : "Medium", status: "Open", result: oos ? "OOS" : bad.some(i => i.code === "CA") ? "CA" : "D",
+      description: "From " + p.title + ": " + bad.map(i => i.activity + (i.note ? " (" + i.note + ")" : "")).join("; "), findings: r.findings, demo: p.demo}, "Raised from inspection");
+    if (oos && eq) { eq.status = "Out of service"; }
+    toast(bad.length + " defect(s) found. Work order raised" + (oos ? "; equipment marked Out of service" : ""));
+  } else toast("Submitted. Waiting for supervisor sign-off");
+  if (eq) save("equipment", eq, oos ? "Marked out of service" : "Hours " + eq.hours);
+  close();
+}
+
+// ---------- files ----------
+function pickFile(accept, cb) { const i = $("#fileIn"); i.accept = accept; i.value = ""; i.onchange = () => i.files[0] && cb(i.files[0]); i.click(); }
+async function download(filename, blob) {
+  try { const d = await window.claude?.use?.("downloads"); if (d) { await d.save({filename, data: blob}); return toast("Saved " + filename); } } catch (e) { return toast("Download was not saved"); }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function csvParse(text) {
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++) { const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true; else if (c === ",") { row.push(f); f = ""; } else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; } else f += c; }
+  if (f || row.length) { row.push(f); rows.push(row); } return rows.filter(r => r.some(x => x.trim()));
+}
+const titleCase = s => s.toLowerCase().replace(/(^|[\s/(–-])(\S)/g, (m, a, b) => a + b.toUpperCase()).replace(/\b(Bop|Hpu|Mcc|Plc|Esd|Scr|Vfd|Hvac|No)\b/g, w => w.toUpperCase().replace("NO", "No"));
+function importLibrary(text) {
+  const rows = csvParse(text); if (rows.length < 2) return toast("That CSV is empty");
+  const h = rows[0].map(x => x.trim().toLowerCase()), ix = k => h.indexOf(k);
+  if (ix("equipment") < 0 || ix("activity") < 0) return toast("CSV needs at least equipment and activity columns");
+  const by = {};
+  rows.slice(1).forEach(r => { const g = k => ix(k) >= 0 ? (r[ix(k)] || "").trim() : "";
+    const name = titleCase(g("equipment")), fr = g("frequency"), iv = g("interval"), hrs = +(g("interval_hours")) || (iv.match(/^([\d,]+)\s*H/i) ? +iv.match(/^([\d,]+)/)[1].replace(/,/g, "") : null);
+    const freq = /daily/i.test(fr) ? "Daily" : /weekly/i.test(fr) ? "Weekly" : hrs ? "Hours" : /annual/i.test(iv) ? "Annual" : "Periodic";
+    let act = g("activity"); if (/^(periodic|annual)$/i.test(act)) act = g("requirement").split(/[,;.]/)[0].split(" ").slice(0, 5).join(" ");
+    (by[name] = by[name] || []).push({freq, hours: freq === "Hours" ? hrs : null, activity: titleCase(act), requirement: g("requirement").toLowerCase().replace(/^./, c => c.toUpperCase()), acceptance: g("acceptance").toLowerCase().replace(/^./, c => c.toUpperCase())}); });
+  Object.entries(by).forEach(([name, items]) => { const cur = list("templates").find(t => t.name === name); save("templates", {id: cur ? cur.id : uid(), name, items}); });
+  toast(Object.keys(by).length + " equipment types imported");
+}
+const loadLib = (src, test) => test() ? Promise.resolve() : new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Could not load " + src)); document.head.appendChild(s); });
+const JSPDF = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js", AUTOT = "https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js", XLSX_SRC = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+async function pdfDoc(title, sub) {
+  try { await loadLib(JSPDF, () => window.jspdf); await loadLib(AUTOT, () => window.jspdf && window.jspdf.jsPDF.API.autoTable); } catch { toast("PDF tools need one-time internet to load"); return null; }
+  const doc = new window.jspdf.jsPDF({unit: "pt", format: "a4"}); const W = doc.internal.pageSize.getWidth();
+  doc.setFillColor(20, 24, 29); doc.rect(0, 0, W, 58, "F"); doc.setTextColor(255); doc.setFontSize(16); doc.text(title, 40, 36);
+  doc.setFontSize(9); doc.text((site || "RigLog") + " · printed " + nowStamp(), W - 40, 36, {align: "right"}); doc.setTextColor(20); doc.setFontSize(10); doc.text(sub, 40, 80);
+  return doc;
+}
+const tbl = (doc, head, body, y) => { doc.autoTable({head: [head], body, startY: y ?? (doc.lastAutoTable ? doc.lastAutoTable.finalY + 14 : 92), styles: {fontSize: 8.5, cellPadding: 4}, headStyles: {fillColor: [232, 89, 12]}, margin: {left: 40, right: 40}}); return doc.lastAutoTable.finalY; };
+function sigs(doc, list2) {
+  let y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : 100) + 20, x = 40;
+  if (y > 700) { doc.addPage(); y = 60; }
+  list2.forEach(([role, s]) => { doc.setFontSize(8); doc.text(role, x, y); if (s) { try { doc.addImage(s.img, "PNG", x, y + 4, 120, 40); } catch {} doc.text(s.name + " · " + s.at, x, y + 54); } else doc.text("Not signed", x, y + 20); x += 175; });
+}
+async function pdfRecord(r) {
+  const doc = await pdfDoc("Maintenance record · " + r.title, eqName(r.equipmentId) + "   Date: " + fmtD(r.date) + "   Hours: " + (r.hours ?? "") + (r.ptwNo ? "   PTW: " + r.ptwNo : "") + "   Status: " + r.status); if (!doc) return;
+  tbl(doc, ["#", "Activity", "Requirement", "Acceptance criteria", "Status", "Note"], r.items.map((it, i) => [i + 1, it.activity, it.requirement, it.acceptance, it.code === "NA" ? "N/A" : it.code, it.note || ""]), 92);
+  tbl(doc, ["Findings / condition", "Corrective action", "Parts / consumables"], [[r.findings || "None", r.corrective || "None", r.parts || "None"]]);
+  sigs(doc, [["Technician", r.sig.tech], ["Supervisor", r.sig.sup], ["Rig manager verification", r.sig.mgr]]);
+  download(r.title.replace(/\W+/g, "-") + "-" + r.date + ".pdf", doc.output("blob"));
+}
+async function pdfWO(w) {
+  const doc = await pdfDoc("Work order " + w.no, eqName(w.equipmentId) + "   Raised: " + fmtD(w.date) + "   Status: " + w.status); if (!doc) return;
+  tbl(doc, ["Field", "Detail"], [["Type", w.type], ["Priority", w.priority], ["Description", w.description], ["PTW no.", w.ptwNo || ""], ["Assigned to", w.assignee || ""], ["Result code", w.result || ""], ["Findings", w.findings || ""], ["Corrective action", w.corrective || ""], ["Parts / consumables", w.parts || ""], ["Labour hours", w.labour ?? ""], ["Downtime hours", w.downtime ?? ""], ["Completed", fmtD(w.completed)]], 92);
+  if ((w.log || []).length) tbl(doc, ["When", "Who", "What"], w.log.map(l => [l.at, l.by, l.note]));
+  download(w.no + ".pdf", doc.output("blob"));
+}
+async function pdfPTW(p) {
+  const doc = await pdfDoc("Permit to work " + p.no, eqName(p.equipmentId) + "   Status: " + p.status + "   Valid: " + (p.validFrom || "").replace("T", " ") + " to " + (p.validTo || "").replace("T", " ")); if (!doc) return;
+  tbl(doc, ["Field", "Detail"], [["Location", p.location || ""], ["Description", p.description || ""], ["JSA ref.", p.jsa || ""], ["Linked work order", p.woNo || ""], ["Permit type", (p.types || []).join(", ")], ["Hazards", (p.hazards || []).join(", ")], ["Precautions", (p.precautions || []).join(", ")], ["PPE", (p.ppe || []).join(", ")]], 92);
+  if (p.isolations.length) tbl(doc, ["Energy", "Isolation point", "Lock / tag", "Isolated by", "Verified by"], p.isolations.map(r => [r.energy, r.point, r.tag, r.by, r.verified]));
+  if (p.gas.length) tbl(doc, ["Time", "O2 %", "LEL %", "H2S ppm", "CO ppm", "By"], p.gas.map(r => [r.time, r.o2, r.lel, r.h2s, r.co, r.by]));
+  sigs(doc, [["Performing authority", p.sig.perf], ["Issuing authority", p.sig.iss], ["Approving authority", p.sig.appr]]);
+  if (p.status === "Closed") { doc.lastAutoTable.finalY += 70; tbl(doc, ["Close-out (" + p.closedAt + ")"], (p.closeout || []).map(c => ["✓ " + c])); sigs(doc, [["Performing (complete)", p.sig.cperf], ["Issuing (closed)", p.sig.ciss]]); }
+  download(p.no + ".pdf", doc.output("blob"));
+}
+async function exportXlsx() {
+  try { await loadLib(XLSX_SRC, () => window.XLSX); } catch { return toast("Excel export needs one-time internet to load"); }
+  const X = window.XLSX, wb = X.utils.book_new(), add = (n, rows) => X.utils.book_append_sheet(wb, X.utils.json_to_sheet(rows.length ? rows : [{}]), n);
+  add("Equipment", list("equipment").map(e => ({"Equipment ID": e.tag, Name: e.name, Type: e.type, Status: e.status, Criticality: e.criticality, "Current hours": e.hours, "Hours updated": e.hoursAt, "Make / model": e.make, "Serial no.": e.serial, Location: e.location, "Certification due": e.certDue})));
+  add("Schedule", list("plans").map(p => { const d = due(p); return {"Equipment": eqName(p.equipmentId), Task: p.title, "Interval type": p.kind, Interval: p.interval, "Last done (date)": p.lastDate, "Last done (hours)": p.lastHours, "Next due": d.next || "", Status: d.label, "PTW required": p.ptwRequired ? "Yes" : "No"}; }));
+  add("Work orders", list("workorders").map(w => ({"WO no.": w.no, Date: w.date, Equipment: eqName(w.equipmentId), Type: w.type, Description: w.description, "PTW no.": w.ptwNo, Priority: w.priority, Status: w.status, Result: w.result, "Assigned to": w.assignee, Findings: w.findings, "Corrective action": w.corrective, Parts: w.parts, "Labour h": w.labour, "Downtime h": w.downtime, Completed: w.completed})));
+  add("Permits", list("ptws").map(p => ({"PTW no.": p.no, Date: p.date, Types: (p.types || []).join(", "), Equipment: eqName(p.equipmentId), Location: p.location, Description: p.description, Status: p.status, "Valid from": p.validFrom, "Valid to": p.validTo, "Performing": p.sig.perf?.name, "Issued by": p.sig.iss?.name, "Approved by": p.sig.appr?.name, Closed: p.closedAt})));
+  add("Inspection records", list("records").flatMap(r => r.items.map(it => ({Date: r.date, Equipment: eqName(r.equipmentId), Task: r.title, Activity: it.activity, Code: it.code === "NA" ? "N/A" : it.code, Note: it.note, Technician: r.sig.tech?.name, Supervisor: r.sig.sup?.name, "Rig manager": r.sig.mgr?.name, Status: r.status}))));
+  const out = X.write(wb, {bookType: "xlsx", type: "array"});
+  download("riglog-" + today() + ".xlsx", new Blob([out], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
+}
+
+// ---------- sample data ----------
+function loadDemo() {
+  const mk = (tag, name, type, hours, status) => { const e = {id: uid(), tag, name, type, hours, hoursAt: today(), status: status || "In service", criticality: "High", demo: true}; save("equipment", e, "Sample"); return e; };
+  const eqs = [mk("DE-01", "Diesel Engine No. 1", "Diesel Engine", 3215), mk("MP-01", "Mud Pump No. 1", "Mud Pump", 1840), mk("AC-01", "Air Compressor No. 1", "Air Compressor", 920), mk("CR-01", "Crane", "Crane", 4410), mk("GEN-01", "Generator No. 1", "Generator", 2760)];
+  const back = [[0, 2, 3000], [1, 6, 1000], [2, 1, 0], [3, 0, 0], [4, 10, 2300]];
+  eqs.forEach((e, i) => plansFromTemplate(e.id, e.type).forEach(p => { p.demo = true;
+    if (p.kind === "days" && p.interval) p.lastDate = addDays(today(), -(p.interval === 1 ? back[i][1] % 2 : p.interval === 7 ? back[i][1] + 2 : Math.round(p.interval * .9)));
+    if (p.kind === "hours") p.lastHours = back[i][2] || Math.max(0, e.hours - p.interval + 30);
+    if (p.interval === 365) p.lastDate = addDays(today(), -350);
+    save("plans", p); }));
+  save("ptws", {id: uid(), no: nextNo("ptws", "PTW"), date: today(), status: "Requested", equipmentId: eqs[3].id, location: "Rig yard", description: "Replace boom hydraulic hose", types: ["Cold work", "Lifting"], hazards: ["Stored pressure", "Suspended loads"], precautions: ["Area barricaded", "Equipment shut down and depressurised"], ppe: [PPE[0]], isolations: [{energy: "Hydraulic", point: "Main isolation valve", tag: "L-014", by: "", verified: ""}], gas: [], sig: {}, closeout: [], demo: true}, "Sample");
+  save("workorders", {id: uid(), no: nextNo("workorders", "WO"), date: today(), equipmentId: eqs[3].id, type: "Corrective", priority: "High", status: "Open", description: "Hydraulic hose weeping at crimp on boom cylinder", demo: true}, "Sample");
+}
+
+// ---------- start ----------
+(async () => {
+  idb = await idbOpen();
+  (await idbAll()).forEach(([k, v]) => { const [t, id] = k.split("/"); if (S[t]) S[t][id] = v; });
+  go(); connect();
+  if (!window.claude && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+})();
+}

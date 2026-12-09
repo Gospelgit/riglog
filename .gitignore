@@ -1,0 +1,5 @@
+# Company documents and checklist libraries stay private: never commit them.
+private/
+*.pdf
+*library*.csv
+__pycache__/
