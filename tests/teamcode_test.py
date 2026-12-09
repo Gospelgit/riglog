@@ -26,7 +26,7 @@ with sync_playwright() as p:
     code=STORE["companies"][0]["join_code"]
     L=page(b); signup(L,"lead@x.ng","Lead",code); print("lead:", h(L))
     L.fill("#ntName","Cementing"); L.click("[data-act=newTeam]"); L.wait_for_timeout(700); print("lead toast:", L.inner_text("#toast"))
-    L.click("[data-act=setupDepts]"); L.wait_for_timeout(600); L.goto(U+"#more"); L.wait_for_timeout(700); tcode=L.inner_text("#myCode"); print("team code shown:", tcode); pull(L)
+    L.evaluate("""document.querySelectorAll('#panel .card').forEach(c=>{const d=c.querySelector('input[name=sdept]'); if(d&&d.checked) c.querySelectorAll('input[name=seq]').forEach(i=>{if(!i.parentElement.textContent.includes('already')) i.checked=true})})"""); L.click("[data-act=setupDepts]"); L.wait_for_timeout(600); L.goto(U+"#more"); L.wait_for_timeout(700); tcode=L.inner_text("#myCode"); print("team code shown:", tcode); pull(L)
     M=page(b); signup(M,"mem@x.ng","Mem",code); print("member:", h(M), "| teams listed:", M.locator("[data-act=pickTeam]").count())
     M.click("[data-act=pickTeam]"); M.wait_for_timeout(200); M.fill("#tmCode","WRONG1"); M.click("[data-act=joinTeamCode]"); M.wait_for_timeout(300); print("wrong code:", M.inner_text("#toast"))
     M.click("summary:has-text(\"I don't have the code\")"); M.fill("#tmMsg","new cementer on Rig 4"); M.click("[data-act=reqTeam]"); M.wait_for_timeout(500); print("member after request:", h(M)); pull(M)

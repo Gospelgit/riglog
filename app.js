@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (team codes)";
+const APP_VERSION = "9 Dec 2026 (add equipment, admin)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -223,7 +223,7 @@ function vTeamPick() {
   <label class="chk"><input type="checkbox" id="ntDrill"> This team logs drilling shift reports</label>
   <div class="row" style="margin-top:10px"><button class="btn p" data-act="newTeam">Create team</button></div>
   <p class="small mut">Suggested: ${D.map(esc).join(", ")}. Any name works.</p></div>
-  <div class="row" style="margin-top:14px">${pickOpen ? `<button class="btn" data-act="pickCancel">Cancel</button>` : owner ? `<button class="btn" data-act="ownerNoTeam">Skip: I oversee all teams</button>` : ""}</div>`;
+  <div class="row" style="margin-top:14px">${pickOpen ? `<button class="btn" data-act="pickCancel">Cancel</button>` : owner ? `<div><button class="btn" data-act="ownerNoTeam">I'm not in a team</button><p class="small mut" style="margin-top:6px">For HR, finance or admin who set up the company. You manage people and teams from More, and can still view any team's work.</p></div>` : ""}</div>`;
 }
 // Join requests for team leads (their team) and the owner (all teams).
 async function loadRequests() {
@@ -650,7 +650,7 @@ document.addEventListener("click", async e => {
     case "pickAgain": pickOpen = true; return render();
     case "pickCancel": pickOpen = false; pickTeamId = ""; return render();
     case "changeTeam": pickOpen = true; pickTeamId = ""; location.hash = "#dashboard"; return render();
-    case "ownerNoTeam": lsSet("ownerNoTeam", true); return render();
+    case "ownerNoTeam": lsSet("ownerNoTeam", true); location.hash = "#more"; return render();
     case "reqYes": case "reqNo": { const r = await sb.rpc("decide_request", {p_request: id, p_approve: a === "reqYes"}); toast(r.error ? r.error.message : a === "reqYes" ? "Approved" : "Declined"); return loadRequests(); }
     case "newTeam": { const nm = val("ntName"); if (!nm) return toast("Type a team name");
       const ex = depts().find(x => x.name.toLowerCase() === nm.toLowerCase());
@@ -667,6 +667,8 @@ document.addEventListener("click", async e => {
       eq.history = (eq.history || []).concat([{id: uid(), date: d, hours: num(val("h_hours")), what: val("h_what")}]); save("equipment", eq, "Past failure logged"); toast("Added"); eqForm(eq); const lg = $("#logPast"); if (lg) lg.open = true; return; }
     case "delHist": { const eq = S.equipment[id]; eq.history = (eq.history || []).filter(h => h.id !== t.dataset.h); save("equipment", eq, "Past failure removed"); return eqForm(eq); }
     case "setupDepts": return setupApply();
+    case "xAdd": return setupAddExtra(t);
+    case "xDel": t.closest(".xitem").remove(); return;
     case "addDept": { const nm = val("newDept"); if (!nm) return toast("Type a department name"); if (depts().some(d => d.name.toLowerCase() === nm.toLowerCase())) return toast("That department exists");
       save("departments", {id: uid(), name: nm, drilling: isDrillName(nm)}, "Created"); return setupSheet(""); }
     case "delDept": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again: equipment stays, unassigned"; return; }
@@ -1003,40 +1005,62 @@ document.addEventListener("change", e => { if (e.target.id === "wellSel") { dril
 // Everything is optional: untick what they don't have, change counts, add their own later.
 function setupSheet(focusDept) {
   const D = window.RIGLOG_DEPTS || {}, have = depts();
-  const rows = Object.keys(D).map(name => {
-    const ex = have.find(d => d.name === name), open = !!ex || name === focusDept;
-    return `<div class="card" style="margin-bottom:10px"><label class="chk" style="font-weight:600"><input type="checkbox" name="sdept" value="${esc(name)}" ${open ? "checked" : ""} ${ex ? "disabled" : ""}>${esc(name)}${ex ? ' <span class="pill g">added</span>' : ""}</label>
-      <p class="small mut" style="margin:6px 0">Suggested equipment. Untick what you don't have; set how many you have.</p>
-      <div class="grid g2">${D[name].map(tp => { const n = list("equipment").filter(x => x.type === tp && (!ex || x.dept === ex.id)).length;
-        return `<label class="chk" style="justify-content:space-between"><span><input type="checkbox" name="seq" data-dept="${esc(name)}" value="${esc(tp)}" ${n ? "" : "checked"}> ${esc(tp)}${n ? ` <span class="small mut">(${n} already)</span>` : ""}</span><input type="number" min="1" max="20" value="1" data-qty="${esc(name + "|" + tp)}" style="width:64px" aria-label="How many ${esc(tp)}"></label>`; }).join("")}</div></div>`; }).join("");
-  const custom = have.filter(d => !D[d.name]);
-  open(head("Departments and equipment") + `<p class="small mut">Tick your departments and the equipment each one has. Each item gets its own maintenance tasks. Nothing here is fixed: you can rename, remove or add equipment any time.</p>
-    ${rows}
-    <div class="card" style="margin-bottom:10px"><h3 style="margin-top:0">Your own departments</h3>${custom.map(d => `<div class="row" style="justify-content:space-between"><span>${esc(d.name)} · ${list("equipment").filter(x => x.dept === d.id).length} equipment</span><button class="btn s d" data-act="delDept" data-id="${esc(d.id)}">Remove</button></div>`).join("") || '<p class="small mut">None yet.</p>'}
-    <div class="row"><input type="text" id="newDept" placeholder="e.g. Well Testing" style="flex:1"><button class="btn" data-act="addDept">Add department</button></div></div>
-    <div class="row"><button class="btn p" data-act="setupDepts">Add ticked departments and equipment</button></div>`);
+  const mine = (S.departments[myTeam()] || {}).name || "";
+  const names = [...new Set([mine, focusDept].filter(Boolean).concat(have.map(d => d.name), Object.keys(D)))];
+  const typeOpts = templateNames().map(t => `<option>${esc(t)}</option>`).join("") + `<option value="">Other (no checklist yet)</option>`;
+  const card = name => {
+    const ex = have.find(d => d.name === name), sug = D[name] || [], open = !!ex || name === focusDept || name === mine;
+    return `<div class="card" style="margin-bottom:10px${name === mine ? ";border-color:var(--accent,#1a73e8)" : ""}"><label class="chk" style="font-weight:600"><input type="checkbox" name="sdept" value="${esc(name)}" ${open ? "checked" : ""} ${ex ? "disabled" : ""}>${esc(name)}${name === mine ? ' <span class="pill b">your team</span>' : ex ? ' <span class="pill g">added</span>' : ""}</label>
+      ${sug.length ? `<p class="small mut" style="margin:6px 0">Suggested equipment. Tick what you have and set how many.</p>
+      <div class="grid g2">${sug.map(tp => { const n = list("equipment").filter(x => x.type === tp && (!ex || x.dept === ex.id)).length;
+        return `<label class="chk" style="justify-content:space-between"><span><input type="checkbox" name="seq" data-dept="${esc(name)}" value="${esc(tp)}"> ${esc(tp)}${n ? ` <span class="small mut">(${n} already)</span>` : ""}</span><input type="number" min="1" max="20" value="1" data-qty="${esc(name + "|" + tp)}" style="width:64px" aria-label="How many ${esc(tp)}"></label>`; }).join("")}</div>` : ""}
+      <div class="xlist" data-dept="${esc(name)}"></div>
+      <details style="margin-top:8px"><summary class="small"><b>+ Add other equipment</b></summary>
+        <div class="grid g2" style="margin-top:6px"><div class="f"><label>Equipment name</label><input type="text" class="xname" placeholder="e.g. Choke manifold"></div>
+        <div class="f"><label>Checklist to use</label><select class="xtype">${typeOpts}</select></div>
+        <div class="f"><label>How many</label><input type="number" class="xqty" min="1" max="20" value="1"></div>
+        <div class="f" style="align-self:end"><button class="btn" data-act="xAdd" data-dept="${esc(name)}">+ Add</button></div></div></details></div>`; };
+  open(head("Departments and equipment") + `<p class="small mut">Tick the equipment your team has and set how many. Use "+ Add other equipment" for anything not listed. Each item gets its own maintenance tasks, and you can rename, remove or add equipment any time.</p>
+    ${names.map(card).join("")}
+    <div class="card" style="margin-bottom:10px"><h3 style="margin-top:0">Add a department</h3>
+    <div class="row"><input type="text" id="newDept" placeholder="e.g. Well Testing" style="flex:1"><button class="btn" data-act="addDept">Add department</button></div>
+    ${have.filter(d => !D[d.name]).map(d => `<div class="row" style="justify-content:space-between;margin-top:8px"><span class="small">${esc(d.name)} · ${list("equipment").filter(x => x.dept === d.id).length} equipment</span><button class="btn s d" data-act="delDept" data-id="${esc(d.id)}">Remove</button></div>`).join("")}</div>
+    <div class="row"><button class="btn p" data-act="setupDepts">Add ticked equipment</button></div>`);
 }
+function setupAddExtra(btn) {
+  const box = btn.closest(".card"), name = box.querySelector(".xname").value.trim(), type = box.querySelector(".xtype").value, q = Math.max(1, Math.min(20, +box.querySelector(".xqty").value || 1));
+  if (!name) return toast("Type the equipment name");
+  const li = document.createElement("div"); li.className = "row xitem"; li.style.cssText = "justify-content:space-between;margin-top:6px";
+  li.dataset.name = name; li.dataset.type = type; li.dataset.qty = q;
+  li.innerHTML = `<span class="small"><b>${esc(name)}</b> × ${q} · ${esc(type || "no checklist yet")}</span><button class="btn s" data-act="xDel" aria-label="Remove">×</button>`;
+  box.querySelector(".xlist").appendChild(li); box.querySelector(".xname").value = ""; box.querySelector(".xqty").value = 1;
+  const dc = box.querySelector('input[name="sdept"]'); if (dc) dc.checked = true;
+}
+document.addEventListener("change", e => { if (e.target.name === "seq" && e.target.checked) { const dc = e.target.closest(".card").querySelector('input[name="sdept"]'); if (dc) dc.checked = true; } });
 function setupApply() {
-  const D = window.RIGLOG_DEPTS || {}, PRE = window.RIGLOG_PREFIX || {};
-  const ticked = [...document.querySelectorAll('input[name="sdept"]')].filter(i => i.checked).map(i => i.value);
+  const PRE = window.RIGLOG_PREFIX || {};
   let nEq = 0, nDept = 0;
-  ticked.forEach(name => {
+  const addEq = (d, tp, label, q) => {
+    const pre = (label ? "" : PRE[tp]) || (label || tp).split(/\s+/).map(w => w[0] || "").join("").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "EQ";
+    for (let k = 0; k < q; k++) {
+      const used = new Set(list("equipment").map(x => x.tag)); let i = 1; while (used.has(pre + "-" + String(i).padStart(2, "0"))) i++;
+      const tag = pre + "-" + String(i).padStart(2, "0"), base = label || tp;
+      const eq = {id: uid(), tag, name: q > 1 || list("equipment").some(x => x.name === base) ? `${base} No. ${i}` : base, type: tp || "Other", status: "In service", criticality: "Medium", hours: 0, hoursAt: today(), dept: d.id};
+      save("equipment", eq, "Added from setup");
+      if (tp) plansFromTemplate(eq.id, tp).forEach(p => { p.lastDate = today(); p.lastHours = 0; p.baseline = true; save("plans", p); });
+      nEq++;
+    }
+  };
+  document.querySelectorAll('#panel .card').forEach(box => {
+    const dc = box.querySelector('input[name="sdept"]'); if (!dc) return;
+    const name = dc.value, picks = [...box.querySelectorAll('input[name="seq"]:checked')], extras = [...box.querySelectorAll(".xitem")];
+    if (!dc.checked && !picks.length && !extras.length) return;
     let d = depts().find(x => x.name === name);
     if (!d) { d = {id: uid(), name, drilling: isDrillName(name)}; save("departments", d, "Created"); nDept++; }
-    [...document.querySelectorAll(`input[name="seq"][data-dept="${CSS.escape(name)}"]:checked`)].forEach(cb => {
-      const tp = cb.value, q = Math.max(1, Math.min(20, +(document.querySelector(`[data-qty="${CSS.escape(name + "|" + tp)}"]`) || {}).value || 1));
-      const pre = PRE[tp] || tp.replace(/[^A-Z]/g, "").slice(0, 3) || "EQ";
-      for (let k = 0; k < q; k++) {
-        const used = new Set(list("equipment").map(x => x.tag)); let i = 1; while (used.has(pre + "-" + String(i).padStart(2, "0"))) i++;
-        const tag = pre + "-" + String(i).padStart(2, "0");
-        const eq = {id: uid(), tag, name: q > 1 || list("equipment").some(x => x.type === tp) ? `${tp} No. ${i}` : tp, type: tp, status: "In service", criticality: "Medium", hours: 0, hoursAt: today(), dept: d.id};
-        save("equipment", eq, "Added from setup");
-        plansFromTemplate(eq.id, tp).forEach(p => { p.lastDate = today(); p.lastHours = 0; p.baseline = true; save("plans", p); });
-        nEq++;
-      }
-    });
+    picks.forEach(cb => addEq(d, cb.value, "", Math.max(1, Math.min(20, +(box.querySelector(`[data-qty="${CSS.escape(name + "|" + cb.value)}"]`) || {}).value || 1))));
+    extras.forEach(x => addEq(d, x.dataset.type, x.dataset.name, +x.dataset.qty || 1));
   });
-  close(); toast(nDept || nEq ? `Added ${nDept} department${nDept === 1 ? "" : "s"} and ${nEq} equipment` : "Nothing ticked");
+  close(); toast(nDept || nEq ? `Added ${nEq} equipment${nDept ? ` and ${nDept} department${nDept === 1 ? "" : "s"}` : ""}` : "Nothing ticked");
   if (nEq) { location.hash = "#equipment"; render(); }
 }
 

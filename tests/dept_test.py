@@ -35,7 +35,7 @@ with sync_playwright() as p:
     print("custom dept listed:", "Well Testing" in A.inner_text("#panel"))
     A.check('input[name=sdept][value="Drilling"]'); A.check('input[name=sdept][value="Cementing"]')
     A.fill('[data-qty="Drilling|Mud Pump"]',"2"); A.uncheck('input[name=seq][data-dept="Drilling"][value="MWD Tool"]')
-    A.click("[data-act=setupDepts]"); A.wait_for_timeout(800); print("toast:", A.inner_text("#toast"))
+    A.evaluate("""document.querySelectorAll('#panel .card').forEach(c=>{const d=c.querySelector('input[name=sdept]'); if(d&&d.checked) c.querySelectorAll('input[name=seq]').forEach(i=>{if(!i.parentElement.textContent.includes('already')) i.checked=true})})"""); A.uncheck('input[name=seq][data-dept="Drilling"][value="MWD Tool"]'); A.click("[data-act=setupDepts]"); A.wait_for_timeout(800); print("toast:", A.inner_text("#toast"))
     rows=A.locator("tr[data-eq]"); print("equipment rows:", rows.count())
     print("tags:", ", ".join(sorted(A.eval_on_selector_all("tr[data-eq] td:first-child","els=>els.map(e=>e.innerText)"))))
     A.select_option("#deptSel", label="Cementing"); A.wait_for_timeout(300); print("cementing filter rows:", A.locator("tr[data-eq]").count())
