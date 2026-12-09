@@ -39,8 +39,11 @@ with sync_playwright() as p:
     N.goto(U+"#more"); N.wait_for_timeout(400); print("N code visible (not lead):", N.locator("#myCode").count(), "| team line:", [l for l in N.inner_text("main").split("\n") if "Cementing" in l][:1])
     # lead hands over to Mem via More
     pull(N); push(L); L.goto(U+"#dashboard"); L.wait_for_timeout(300); L.goto(U+"#more"); L.wait_for_timeout(900)
+    L.click("[data-act=leaveCo]"); L.click("[data-act=leaveCo]"); L.wait_for_timeout(500); print("lead leave:", L.inner_text("#toast"))
+    L.goto(U+"#more"); L.wait_for_timeout(600); L.click("[data-act=changeTeam]"); L.wait_for_timeout(400); print("lead change team:", L.inner_text("main")[:120].replace("\n"," "))
+    L.click("[data-act=goHandover]"); L.wait_for_timeout(900)
     print("lead checkbox gone:", L.locator("[data-mlead]").count() == 0)
-    L.click("summary:has-text('Hand over team lead')"); L.select_option("#leadTo", label="Mem"); L.click("[data-act=giveLead]"); L.click("[data-act=giveLead]"); L.wait_for_timeout(800)
+    L.select_option("#leadTo", label="Mem"); L.click("[data-act=giveLead]"); L.click("[data-act=giveLead]"); L.wait_for_timeout(800)
     print("handover:", L.inner_text("#toast"), "| lead still?", L.evaluate("JSON.parse(localStorage.getItem('riglog:acct')).teamLead"))
     b.close()
 srv.terminate(); print("ERRORS:", errs)

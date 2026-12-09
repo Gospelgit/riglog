@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (team lead handover)";
+const APP_VERSION = "9 Dec 2026 (lead rules)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -26,7 +26,7 @@ const deptName = id => (S.departments[id] || {}).name || "";
 // Each person belongs to one team (department). They see their own team's work; owners and
 // rig/company managers can switch to any team or all teams. Teams that log drilling get the Drilling tab.
 const myTeam = () => (acct && acct.team) || "";
-let pickOpen = false, pickTeamId = "";   // team picker opened from More to change team; team chosen to join
+let pickOpen = false, pickTeamId = "", openHandover = false;   // team picker opened from More to change team; team chosen to join
 const isAdmin = () => !!acct && ["Owner", "Admin"].includes(acct.role);
 const canSeeAll = () => !sb || !acct || ["Owner", "Admin", "Rig Manager", "Company Man"].includes(acct.role);
 const isDrillName = n => /drill/i.test(n || "");
@@ -217,6 +217,8 @@ function vTeamPick() {
     ${on ? `<div style="margin-top:10px"><div class="row"><input type="text" id="tmCode" placeholder="Team code from your team lead" autocapitalize="characters" style="flex:1"><button class="btn p" data-act="joinTeamCode" data-id="${esc(d.id)}">Join</button></div>
       <details style="margin-top:8px"><summary class="small">I don't have the code</summary><div class="f" style="margin-top:6px"><label for="tmMsg">Message to the team lead (optional)</label><input type="text" id="tmMsg" placeholder="e.g. I'm the new cementing supervisor on Rig 4"></div>
       <button class="btn" data-act="reqTeam" data-id="${esc(d.id)}">Ask to join</button></details></div>` : ""}</div>`; };
+  if (pickOpen && acct.teamLead) return `<h2>Change team</h2><div class="card" style="max-width:520px"><p>You lead <b>${esc((S.departments[acct.team] || {}).name || "your team")}</b>. Hand over team lead to someone in your team first, then you can change team.</p>
+    <div class="row"><button class="btn p" data-act="goHandover">Hand over team lead</button><button class="btn" data-act="pickCancel">Cancel</button></div><p class="small mut">If you're the only person in the team, ask an admin to move you, or add your replacement first.</p></div>`;
   return `<h2>${pickOpen ? "Change team" : "Which team are you in?"}</h2><p class="mut">Join an existing team in ${esc(acct.companyName)} with the code from its lead, or start a new team. You'll see everything your team has logged.</p>
   ${have.length ? `<h3>Teams in your company</h3><div class="list" style="margin-bottom:16px">${have.map(teamCard).join("")}</div>` : ""}
   <div class="card" style="max-width:520px"><h3 style="margin-top:0">${have.length ? "Or start a new team" : "Start your team"}</h3><p class="small mut">You become the team lead and get a code to share with your crew.</p>
@@ -419,7 +421,7 @@ function render() {
   const dl = document.querySelector('#tabs a[data-v="drilling"]'); if (dl) dl.style.display = showDrilling() ? "" : "none";
   if (view === "drilling" && !showDrilling()) view = "dashboard";
   v.innerHTML = gate ? vAccount() : tgate ? vTeamPick() : ({dashboard: vDash, drilling: vDrill, schedule: vSched, equipment: vEquip, work: vWork, permits: vPermits, more: vMore})[view]();
-  if (!gate && !tgate && view === "more") { vTeamLoad(); loadTeamCode(); }
+  if (!gate && !tgate && view === "more") { vTeamLoad(); loadTeamCode(); if (openHandover) { openHandover = false; const hb = $("#handoverBox"); if (hb) setTimeout(() => hb.scrollIntoView({block: "center"}), 50); } }
   if (!gate && !tgate && (view === "more" || view === "dashboard")) loadRequests();
   document.querySelectorAll("table.stack").forEach(tb => { const hs = [...tb.querySelectorAll("thead th")].map(h => h.textContent); tb.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => td.setAttribute("data-l", hs[i] || ""))); });
   scrollTo(0, y); setSync();
@@ -493,7 +495,7 @@ function vMore() {
   <div class="card"><h3 style="margin-top:0">You</h3><div class="f"><label for="meName">Your name (used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}"></div>
   ${sb && acct ? `<div class="f"><label>My team</label><div class="row" style="align-items:center"><b>${esc((S.departments[myTeam()] || {}).name || "No team")}</b>${acct.teamLead ? ' <span class="pill b">lead</span>' : ""}<button class="btn s" data-act="changeTeam">Change team</button></div>
     ${acct.teamLead || (isAdmin() && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}
-    ${acct.teamLead ? `<details><summary class="small"><b>Hand over team lead</b></summary><p class="small mut">A team always has a lead. Choose who takes over; you stay in the team as a member.</p>
+    ${acct.teamLead ? `<details ${openHandover ? "open" : ""} id="handoverBox"><summary class="small"><b>Hand over team lead</b></summary><p class="small mut">A team always has a lead. Choose who takes over; you stay in the team as a member.</p>
       <div class="row"><select id="leadTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="giveLead">Hand over</button></div></details>` : ""}</div>` : ""}
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   <div class="f"><label for="siteIn">Site / rig name</label><input type="text" id="siteIn" value="${esc(site)}"></div><button class="btn p" data-act="saveMe">Save</button></div>
@@ -660,6 +662,7 @@ document.addEventListener("click", async e => {
     case "checkTeam": await refreshAccount(); if (acct.team) { deptFilter = acct.team; lsSet("deptFilter", deptFilter); toast("Approved. Welcome to the team"); } else toast("Not approved yet"); return render();
     case "pickAgain": pickOpen = true; return render();
     case "pickCancel": pickOpen = false; pickTeamId = ""; return render();
+    case "goHandover": pickOpen = false; openHandover = true; if (location.hash === "#more") render(); else location.hash = "#more"; return;
     case "changeTeam": pickOpen = true; pickTeamId = ""; location.hash = "#dashboard"; return render();
     case "ownerNoTeam": lsSet("ownerNoTeam", true); location.hash = "#more"; return render();
     case "reqYes": case "reqNo": { const r = await sb.rpc("decide_request", {p_request: id, p_approve: a === "reqYes"}); toast(r.error ? r.error.message : a === "reqYes" ? "Approved" : "Declined"); return loadRequests(); }
@@ -701,7 +704,7 @@ document.addEventListener("click", async e => {
       const r = await sb.rpc("transfer_team_lead", {p_company: acct.companyId, p_new_lead: u}); if (r.error) return toast(r.error.message);
       await refreshAccount(); toast("Team lead handed over"); return render(); }
     case "rmMember": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove"; return; }
-      const r = await sb.rpc("remove_member", {p_company: acct.companyId, p_user: id}); toast(r.error ? r.error.message : (t.dataset.name || "Member") + " removed"); return render(); }
+      const r = await sb.rpc("remove_member", {p_company: acct.companyId, p_user: id}); toast(r.error ? (r.error.message.includes("team lead") ? "This person leads a team. Tap Make lead on someone else in that team first." : r.error.message) : (t.dataset.name || "Member") + " removed"); return render(); }
     case "xferOwner": { const u = val("xferTo"); if (!u) return toast("Choose who becomes owner");
       if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to confirm"; return; }
       const r = await sb.rpc("transfer_ownership", {p_company: acct.companyId, p_new_owner: u, p_my_new_role: "Supervisor"});
@@ -713,11 +716,11 @@ document.addEventListener("click", async e => {
       wipeLocal(); await refreshAccount(); toast("Company deleted"); location.hash = ""; return render(); }
     case "leaveCo": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to leave"; return; }
       const r = await sb.rpc("leave_company", {p_company: acct.companyId});
-      if (r.error) return toast(r.error.message.includes("transfer") ? "Hand over ownership first (owners only)" : r.error.message);
+      if (r.error) return toast(r.error.message.includes("team lead") ? "Hand over team lead first (More → My team)" : r.error.message.includes("transfer") ? "Hand over ownership first (owners only)" : r.error.message);
       wipeLocal(); await refreshAccount(); toast("You left the company"); return render(); }
     case "delAccount": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again: delete my login"; return; }
       const r = await sb.rpc("delete_my_account");
-      if (r.error) return toast(r.error.message.includes("transfer") ? "Hand over ownership first (owners only)" : r.error.message);
+      if (r.error) return toast(r.error.message.includes("team lead") ? "Hand over team lead first (More → My team)" : r.error.message.includes("transfer") ? "Hand over ownership first (owners only)" : r.error.message);
       wipeLocal(); try { await sb.auth.signOut(); } catch {} acct = null; lsSet("acct", null); toast("Account deleted"); return render(); }
     case "saveEq": {
       const tag = val("e_tag"), name = val("e_name"); if (!tag || !name) return toast("Equipment ID and name are needed");
