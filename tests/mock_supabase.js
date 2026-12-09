@@ -51,7 +51,12 @@
     }
     return api;
   }
-  window.supabase = {createClient: () => ({
+  const storage = {from: () => ({
+    async upload(path, blob) { if (offline()) throw new TypeError("Failed to fetch"); if (!uid()) return err("not signed in"); const co = path.split("/")[0]; if (!isMember(co)) return err("new row violates row-level security policy");
+      const url = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }); store.files = store.files || {}; store.files[path] = url; return ok({path}); },
+    async createSignedUrl(path) { const co = path.split("/")[0]; if (!isMember(co) || !(store.files || {})[path]) return err("Object not found"); return ok({signedUrl: store.files[path]}); }
+  })};
+  window.supabase = {createClient: () => ({ storage,
     auth: {
       async getSession() { return {data: {session}}; },
       onAuthStateChange(cb) { subs.push(cb); },

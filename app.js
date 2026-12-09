@@ -13,8 +13,8 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (safety yellow)";
-const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites"];
+const APP_VERSION = "9 Dec 2026 (photos and comments)";
+const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem("riglog:" + k, JSON.stringify(v)); } catch {} };
@@ -139,7 +139,7 @@ async function flush() {
       else { if (code === "revoked" || code === "not_granted") { db = null; break; } await new Promise(r => setTimeout(r, 4000)); if (sb) break; }
     }
   }
-  flushing = false; setSync();
+  flushing = false; setSync(); flushMedia();
   if (sb && outbox.length && online()) setTimeout(flush, 15000);
 }
 function save(t, o, note) {
@@ -214,7 +214,7 @@ async function refreshAccount() {
   const next = {userId: session.user.id, email: session.user.email, companyId: m ? m.company_id : null, companyName: m ? m.companies.name : "", joinCode: m ? m.companies.join_code : "", role: m ? m.role : "", name: m ? m.name : "", team: m ? m.team || "" : "", teamLead: !!(m && m.team_lead), pending: null};
   if (m && !m.team) { const rq = await sb.from("team_requests").select("id,team,status").eq("user_id", session.user.id).eq("company_id", m.company_id).eq("status", "pending").limit(1); if (!rq.error && rq.data[0]) next.pending = rq.data[0]; }
   if (acct && acct.team && next.team && acct.team !== next.team) { deptFilter = next.team; lsSet("deptFilter", deptFilter); }
-  linkCompany(next);
+  linkCompany(next); loadPeople();
 }
 // Called when the company link is known. Local data from another company is cleared;
 // data made on this device before signing in is uploaded to the new company.
@@ -503,7 +503,7 @@ function render() {
   if (!gate && !tgate && view === "more") { vTeamLoad(); loadTeamCode(); if (openHandover) { openHandover = false; const hb = $("#handoverBox"); if (hb) setTimeout(() => hb.scrollIntoView({block: "center"}), 50); } }
   if (!gate && !tgate && (view === "more" || view === "dashboard")) { loadRequests(); loadApprovals(); }
   document.querySelectorAll("table.stack").forEach(tb => { const hs = [...tb.querySelectorAll("thead th")].map(h => h.textContent); tb.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => td.setAttribute("data-l", hs[i] || ""))); });
-  scrollTo(0, y); setSync();
+  scrollTo(0, y); setSync(); hydrateMedia();
 }
 const planRow = p => { const d = due(p); return `<div class="item ${d.st}" data-plan="${esc(p.id)}"><div><div class="t">${esc(p.title)}</div><div class="m">${esc(eqName(p.equipmentId))}${p.ptwRequired ? " · PTW" : ""}</div></div><div class="end"><span class="pill ${pillOf(d.st)}">${esc(d.label)}</span>${d.next ? `<div class="m">next ${esc(d.next)}</div>` : ""}</div></div>`; };
 
@@ -516,7 +516,8 @@ function vDash() {
   const urgent = ps.filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].sort - b[1].sort).slice(0, 12);
   const toSign = list("records").filter(r => r.status !== "Verified").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
   if (!list("equipment").length) return `<h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
-  return `<div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
+  const inbox = myInbox();
+  return `${inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : ""}<div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
   <div class="grid g4" style="margin-bottom:18px"><a class="stat r" href="#schedule"><b>${n("r")}</b><span>Overdue</span></a><a class="stat a" href="#schedule"><b>${n("a")}</b><span>Due soon</span></a>
   <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
   <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
@@ -592,8 +593,8 @@ function vMore() {
 }
 
 // ---------- sheets (forms) ----------
-const open = h => { const pn = $("#panel"); pn._rec = pn._wo = pn._ptwMeta = pn._ptw = null; pn.innerHTML = h; $("#sheet").classList.add("on"); $("#panel").scrollIntoView(); initPads(); };
-const close = () => $("#sheet").classList.remove("on");
+const open = h => { const pn = $("#panel"); pn._rec = pn._wo = pn._ptwMeta = pn._ptw = null; pn.innerHTML = h; $("#sheet").classList.add("on"); $("#panel").scrollIntoView(); initPads(); hydrateMedia(); };
+const close = () => { $("#sheet").classList.remove("on"); render(); };
 const head = (t, extra = "") => `<header><h2>${esc(t)}</h2><span class="sp"></span>${extra}<button class="btn" data-act="close" aria-label="Close">Close</button></header>`;
 const sel = (id, opts, v) => `<select id="${id}">${opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
 const eqSel = (id, v) => `<select id="${id}"><option value="">Choose equipment</option>${list("equipment").sort((a, b) => a.tag.localeCompare(b.tag, undefined, {numeric: true})).map(e => `<option value="${esc(e.id)}" ${e.id === v ? "selected" : ""}>${esc(e.tag + " · " + e.name)}</option>`).join("")}</select>`;
@@ -638,9 +639,12 @@ function eqForm(e) {
   <div class="f"><label for="e_ohh">Hours at last overhaul (optional)</label><input type="number" id="e_ohh" value="${esc(e.overhaulHours ?? "")}" inputmode="numeric"></div>
   <div class="f"><label for="e_dept">Department</label><select id="e_dept"><option value="">None</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === (e.dept || (isNew ? (effFilter() !== "all" ? effFilter() : myTeam()) : "")) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
   <div class="row"><button class="btn p" data-act="saveEq" data-id="${esc(e.id)}" data-new="${isNew ? 1 : ""}">Save</button>${isNew ? "" : `<button class="btn" data-act="hours" data-id="${esc(e.id)}">Log hours</button>${canDelEq(e) ? `<button class="btn d" data-act="delEq" data-id="${esc(e.id)}">Remove equipment</button>` : ""}`}</div>
+  ${isNew ? "" : `<h3>Photos and videos</h3>${mediaGrid("equipment", e.id)}`}
   ${isNew ? "" : predCard(e)}
   ${isNew ? "" : `<h3>Maintenance tasks</h3><div class="list">${list("plans").filter(p => p.equipmentId === e.id).sort((a, b) => due(a).sort - due(b).sort).map(planRow).join("")}</div>
-  <h3>History</h3><div class="list">${list("records").filter(r => r.equipmentId === e.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15).map(r => `<div class="item n" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title)}</div><div class="m">${esc(fmtD(r.date))} · ${esc(r.status)}</div></div></div>`).join("") || `<div class="empty">No records yet.</div>`}</div>`}`);
+  <h3>History</h3><div class="list">${list("records").filter(r => r.equipmentId === e.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15).map(r => `<div class="item n" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title)}</div><div class="m">${esc(fmtD(r.date))} · ${esc(r.status)}</div></div></div>`).join("") || `<div class="empty">No records yet.</div>`}</div>
+  ${commentBox("equipment", e.id)}`}`);
+  sheetBack = isNew ? null : ["equipment", e.id];
 }
 function planSheet(p) {
   const d = due(p), eq = S.equipment[p.equipmentId] || {};
@@ -670,14 +674,15 @@ function woForm(w) {
   open(head(isNew ? "New work order" : w.no, isNew ? "" : `<button class="btn" data-act="pdfWO" data-id="${esc(w.id)}">PDF</button>`) + `<div class="grid g2">
   <div class="f"><label for="w_eq">Equipment</label>${eqSel("w_eq", w.equipmentId)}</div><div class="f"><label for="w_type">Type</label>${sel("w_type", ["Preventive", "Corrective", "Breakdown", "Inspection", "Certification"], w.type)}</div>
   <div class="f"><label for="w_pri">Priority</label>${sel("w_pri", ["High", "Medium", "Low"], w.priority)}</div><div class="f"><label for="w_st">Status</label>${sel("w_st", WO_STATUS, w.status)}</div>
-  <div class="f"><label for="w_res">Result code</label>${sel("w_res", ["", "S", "M", "D", "CA", "OOS", "N/A"], w.result || "")}</div><div class="f"><label for="w_asg">Assigned to</label><input type="text" id="w_asg" value="${esc(w.assignee)}"></div>
+  <div class="f"><label for="w_res">Result code</label>${sel("w_res", ["", "S", "M", "D", "CA", "OOS", "N/A"], w.result || "")}</div><div class="f"><label for="w_asg">Assigned to</label>${people.length ? `<select id="w_asg"><option value="">Not assigned</option>${people.filter(p => p.name).map(p => `<option value="${esc(p.user_id)}" ${p.user_id === w.assigneeId || (!w.assigneeId && p.name === w.assignee) ? "selected" : ""}>${esc(p.name)}${p.team ? " · " + esc(deptName(p.team)) : ""}</option>`).join("")}</select>` : `<input type="text" id="w_asg" value="${esc(w.assignee)}">`}</div>
   <div class="f"><label for="w_ptw">PTW no.</label><input type="text" id="w_ptw" value="${esc(w.ptwNo)}"></div><div class="f"><label for="w_down">Downtime hours</label><input type="number" id="w_down" value="${esc(w.downtime)}"></div></div>
   <div class="f"><label for="w_desc">Description</label><textarea id="w_desc">${esc(w.description)}</textarea></div>
   <div class="grid g2"><div class="f"><label for="w_find">Findings</label><textarea id="w_find">${esc(w.findings)}</textarea></div><div class="f"><label for="w_corr">Corrective action</label><textarea id="w_corr">${esc(w.corrective)}</textarea></div></div>
   <div class="grid g2"><div class="f"><label for="w_parts">Parts / consumables</label><input type="text" id="w_parts" value="${esc(w.parts)}"></div><div class="f"><label for="w_lab">Labour hours</label><input type="number" id="w_lab" value="${esc(w.labour)}"></div></div>
   <div class="row"><button class="btn p" data-act="saveWO" data-id="${esc(w.id)}">Save</button>${isNew ? "" : `<button class="btn d" data-act="delWO" data-id="${esc(w.id)}">Delete</button>`}</div>
+  ${isNew ? `<p class="small mut">Save the work order, then add photos, videos and comments.</p>` : `<h3>Photos and videos</h3><p class="small mut">Show what needs doing or what was found.</p>${mediaGrid("workorders", w.id)}${commentBox("workorders", w.id)}`}
   ${(w.log || []).length ? `<h3>Activity</h3><p class="small mut">${w.log.slice().reverse().map(l => esc(l.at + " · " + l.by + " · " + l.note)).join("<br>")}</p>` : ""}`);
-  $("#panel")._wo = {no: w.no, date: w.date, isNew};
+  $("#panel")._wo = {no: w.no, date: w.date, isNew}; sheetBack = isNew ? null : ["workorders", w.id];
 }
 function ptwForm(p, eqId) {
   const isNew = !p; p = p || {id: uid(), no: nextNo("ptws", "PTW"), date: today(), status: "Requested", equipmentId: eqId || "", types: [], hazards: [], precautions: [], ppe: [], isolations: [], gas: [], sig: {}, closeout: []};
@@ -712,7 +717,7 @@ function readPTW(p) {
 document.addEventListener("change", e => { if (e.target.id === "siteSel") { siteFilter = e.target.value; lsSet("siteFilter", siteFilter); return render(); } if (e.target.id === "deptSel") { deptFilter = e.target.value; lsSet("deptFilter", deptFilter); render(); } });
 document.addEventListener("input", e => { if (e.target.id === "q") { query = e.target.value; const pos = e.target.selectionStart; render(); const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(pos, pos); } } });
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-arch],[data-site],[data-haz],[data-rpt],[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
+  const t = e.target.closest("[data-mview],[data-inbox],[data-arch],[data-site],[data-haz],[data-rpt],[data-act],[data-plan],[data-eq],[data-wo],[data-ptw],[data-rec],[data-sf],[data-wm],[data-c],[data-sign],[data-clear]");
   if (!t) { if (e.target.id === "sheet") close(); return; }
   if (t.dataset.c) { const box = t.parentElement; box.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === t)); return; }
   if (t.dataset.clear) { const p = pads[t.dataset.clear]; p.c.getContext("2d").clearRect(0, 0, p.c.width, p.c.height); p.used = false; return; }
@@ -721,6 +726,8 @@ document.addEventListener("click", async e => {
   if (t.dataset.haz) return hazForm(S.hazards[t.dataset.haz]);
   if (t.dataset.site) return siteForm(S.sites[t.dataset.site]);
   if (t.dataset.arch) return archView(S.equipment[t.dataset.arch]);
+  if (t.dataset.mview) return viewMedia(t.dataset.mview);
+  if (t.dataset.inbox) { const [k, i, key] = t.dataset.inbox.split("|"); if (key) lsSet("seenMentions", mineSeen().concat([key]).slice(-500)); return reopenParent(k, i); }
   if (t.dataset.sf) { vSched.f = t.dataset.sf; return render(); }
   if (t.dataset.wm) { woMode = t.dataset.wm; return render(); }
   const a = t.dataset.act;
@@ -738,6 +745,11 @@ document.addEventListener("click", async e => {
     case "setup": return setupSheet(t.dataset.dept || "");
     case "newRpt": return rptForm(null);
     case "newHaz": return hazForm(null);
+    case "addMedia": { const k = t.dataset.kind, pid = t.dataset.id; return pickMedia(k, pid, () => { if (k === "comments") { const box = $("#cmMedia"); if (box) { box.innerHTML = mediaGrid("comments", pid); hydrateMedia(); } } else reopenParent(k, pid); }); }
+    case "delMedia": { if (!t.dataset.sure) { t.dataset.sure = 1; t.textContent = "Tap again to remove"; return; }
+      const m = S.media[id]; m.removed = true; save("media", m, "Removed"); blobDel(id); const bk = $("#panel")._back; toast("Removed"); return bk ? reopenParent(bk[0], bk[1]) : close(); }
+    case "mBack": { const bk = $("#panel")._back; return bk ? reopenParent(bk[0], bk[1]) : close(); }
+    case "postComment": return postComment(t.dataset.kind, id);
     case "newSite": return siteForm(null);
     case "saveSite": return saveSite(id);
     case "delSite": { const n = list("equipment").filter(e => e.site === id).length, box = $("#delChoice");
@@ -849,7 +861,7 @@ document.addEventListener("click", async e => {
       const meta = $("#panel")._wo, cur = S.workorders[id] || {id, no: meta.no, date: meta.date};
       if (!val("w_eq") || !val("w_desc")) return toast("Choose equipment and describe the work");
       const before = cur.status;
-      Object.assign(cur, {equipmentId: val("w_eq"), type: val("w_type"), priority: val("w_pri"), status: val("w_st"), result: val("w_res"), assignee: val("w_asg"), ptwNo: val("w_ptw"), downtime: num(val("w_down")), description: val("w_desc"), findings: val("w_find"), corrective: val("w_corr"), parts: val("w_parts"), labour: num(val("w_lab"))});
+      Object.assign(cur, {equipmentId: val("w_eq"), type: val("w_type"), priority: val("w_pri"), status: val("w_st"), result: val("w_res"), assignee: people.length ? personName(val("w_asg")) : val("w_asg"), assigneeId: people.length ? val("w_asg") : "", ptwNo: val("w_ptw"), downtime: num(val("w_down")), description: val("w_desc"), findings: val("w_find"), corrective: val("w_corr"), parts: val("w_parts"), labour: num(val("w_lab"))});
       if (["Completed", "Verified", "Closed"].includes(cur.status) && !cur.completed) cur.completed = today();
       if (cur.hours == null && S.equipment[cur.equipmentId]) cur.hours = S.equipment[cur.equipmentId].hours;
       save("workorders", cur, meta.isNew ? "Created" : before !== cur.status ? "Status: " + before + " → " + cur.status : "Edited"); toast("Saved"); return close();
@@ -1128,6 +1140,140 @@ function saveRpt(id) {
 }
 document.addEventListener("change", e => { if (e.target.id === "wellSel") { drillWell = e.target.value; lsSet("drillWell", drillWell); render(); } });
 
+// ---------- photos, videos, comments and mentions ----------
+// Media files live in a separate on-device store until uploaded to the company's private
+// storage folder; the record (who, when, what it belongs to) syncs like everything else.
+const MAX_VIDEO_MB = 50, IMG_MAX = 1600;
+let blobDb = null, mediaQueue = lsGet("mediaQueue", []), mediaBusy = false, pendingCommentId = uid();
+const urlCache = {};
+const blobOpen = () => new Promise(res => { try { const r = indexedDB.open("riglog-blobs", 1); r.onupgradeneeded = () => r.result.createObjectStore("b"); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch { res(null); } });
+const blobPut = (k, v) => new Promise(res => { try { const tx = blobDb.transaction("b", "readwrite"); tx.objectStore("b").put(v, k); tx.oncomplete = () => res(true); tx.onerror = () => res(false); } catch { res(false); } });
+const blobGet = k => new Promise(res => { try { const r = blobDb.transaction("b").objectStore("b").get(k); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); } catch { res(null); } });
+const blobDel = k => { try { blobDb.transaction("b", "readwrite").objectStore("b").delete(k); } catch {} };
+const mediaOf = (kind, id) => list("media").filter(m => m.parentKind === kind && m.parentId === id && !m.removed).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
+let people = lsGet("people", []);   // [{user_id, name, team, role}] cached for offline @mentions
+async function loadPeople() {
+  if (!sb || !acct || !acct.companyId || !online()) return;
+  const {data, error} = await sb.from("members").select("user_id,name,team,role").eq("company_id", acct.companyId);
+  if (!error) { people = data; lsSet("people", people); }
+}
+const personName = id => (people.find(p => p.user_id === id) || {}).name || "";
+async function shrinkImage(file) {
+  try {
+    const bmp = await createImageBitmap(file, {imageOrientation: "from-image"}), s = Math.min(1, IMG_MAX / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(b => r(b || file), "image/jpeg", 0.78));
+  } catch { return file; }
+}
+function pickMedia(kind, id, after) {
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/*,video/*"; inp.multiple = true;
+  inp.onchange = async () => {
+    let n = 0;
+    for (const f of inp.files) {
+      const isVid = f.type.startsWith("video/");
+      if (!isVid && !f.type.startsWith("image/")) continue;
+      if (isVid && f.size > MAX_VIDEO_MB * 1048576) { toast(`Video over ${MAX_VIDEO_MB} MB skipped. Record a shorter clip.`); continue; }
+      const blob = isVid ? f : await shrinkImage(f), mid = uid(), ext = isVid ? (f.name.split(".").pop() || "mp4").toLowerCase() : "jpg";
+      const mime = isVid ? (f.type || "video/mp4") : "image/jpeg";
+      if (!(await blobPut(mid, blob))) { toast("Could not store the file on this device"); continue; }
+      const m = {id: mid, parentKind: kind, parentId: id, type: isVid ? "video" : "image", mime, ext, size: blob.size, by: me.name || "", byId: acct ? acct.userId : "", at: nowStamp(),
+        path: sb && acct && acct.companyId ? `${acct.companyId}/${mid}.${ext}` : "", uploaded: !sb};
+      save("media", m, "Added");
+      if (sb) { mediaQueue.push(mid); lsSet("mediaQueue", mediaQueue); }
+      n++;
+    }
+    if (n) toast(`${n} file${n > 1 ? "s" : ""} added${sb && !online() ? ". Uploads when you have signal" : ""}`);
+    flushMedia(); if (after) after();
+  };
+  inp.click();
+}
+async function flushMedia() {
+  if (!sb || mediaBusy || !online() || !acct || !acct.companyId) return;
+  mediaBusy = true;
+  while (mediaQueue.length && online()) {
+    const mid = mediaQueue[0], m = S.media[mid], blob = m ? await blobGet(mid) : null;
+    if (!m || !blob || m.removed) { mediaQueue.shift(); lsSet("mediaQueue", mediaQueue); continue; }
+    const {error} = await sb.storage.from("media").upload(m.path, blob, {contentType: m.mime, upsert: true});
+    if (error) { if (/exceed|size|mime|type/i.test(error.message || "")) { mediaQueue.shift(); lsSet("mediaQueue", mediaQueue); toast("Upload refused: " + error.message); continue; } break; }
+    m.uploaded = true; save("media", m); mediaQueue.shift(); lsSet("mediaQueue", mediaQueue);
+  }
+  mediaBusy = false;
+}
+async function mediaUrl(m) {
+  const c = urlCache[m.id]; if (c && c.exp > Date.now()) return c.url;
+  const b = await blobGet(m.id);
+  if (b) { const url = URL.createObjectURL(b); urlCache[m.id] = {url, exp: Infinity}; return url; }
+  if (sb && m.uploaded && online()) {
+    const {data, error} = await sb.storage.from("media").createSignedUrl(m.path, 3600);
+    if (!error && data) { urlCache[m.id] = {url: data.signedUrl, exp: Date.now() + 3300e3}; return data.signedUrl; }
+  }
+  return null;
+}
+function hydrateMedia() {
+  document.querySelectorAll("[data-mthumb]:not([data-done])").forEach(async el => {
+    el.dataset.done = 1; const m = S.media[el.dataset.mthumb]; if (!m) return;
+    const url = await mediaUrl(m);
+    if (!url) { el.innerHTML = `<span class="small mut">${m.uploaded ? "Needs signal" : "Uploading from " + esc(m.by || "another phone")}</span>`; return; }
+    el.innerHTML = m.type === "video" ? `<video src="${esc(url)}" muted preload="metadata" playsinline></video><span class="play">▶</span>` : `<img src="${esc(url)}" alt="Photo by ${esc(m.by)}" loading="lazy">`;
+  });
+}
+const mediaGrid = (kind, id, canAdd = true) => { const ms = mediaOf(kind, id);
+  return `<div class="mgrid">${ms.map(m => `<button class="mthumb" data-mview="${esc(m.id)}" data-mthumb="${esc(m.id)}" aria-label="Open ${m.type}"></button>`).join("")}
+  ${canAdd ? `<button class="mthumb add" data-act="addMedia" data-kind="${esc(kind)}" data-id="${esc(id)}" aria-label="Add photo or video">+<span class="small">Photo / video</span></button>` : ""}</div>`; };
+async function viewMedia(mid) {
+  const m = S.media[mid]; if (!m) return;
+  const url = await mediaUrl(m), canDel = m.byId === (acct && acct.userId) || isAdmin() || !sb;
+  const back = sheetBack;
+  open(head(m.type === "video" ? "Video" : "Photo", back ? `<button class="btn" data-act="mBack">Back</button>` : "") + (url ? (m.type === "video" ? `<video src="${esc(url)}" controls playsinline style="width:100%;max-height:70vh;background:#000;border-radius:8px"></video>` : `<img src="${esc(url)}" alt="Photo by ${esc(m.by)}" style="width:100%;border-radius:8px">`) : `<div class="empty">Not available offline yet. Open with signal once to load it.</div>`)
+    + `<p class="small mut" style="margin-top:8px">Added by ${esc(m.by || "someone")} · ${esc(m.at)}${m.uploaded ? "" : " · waiting to upload"}</p>${canDel ? `<button class="btn d" data-act="delMedia" data-id="${esc(m.id)}">Remove</button>` : ""}`);
+  $("#panel")._back = back;
+}
+let sheetBack = null;   // reopens the equipment or work order after viewing a photo
+// Comments with @mentions on equipment and work orders.
+const commentsOf = (kind, id) => list("comments").filter(c => c.parentKind === kind && c.parentId === id && !c.removed).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
+const mentionHtml = t => esc(t).replace(/@([A-Za-z][\w.'-]*(?: [A-Z][\w.'-]*)?)/g, (m, n) => people.some(p => (p.name || "").toLowerCase() === n.toLowerCase()) ? `<b class="mention">@${n}</b>` : m);
+function commentBox(kind, id) {
+  const cs = commentsOf(kind, id);
+  return `<h3>Comments</h3><div class="list">${cs.map(c => `<div class="item n" style="display:block"><div class="m"><b>${esc(c.by || "Someone")}</b> · ${esc(c.at)}</div><div style="white-space:pre-wrap;margin-top:4px">${mentionHtml(c.text)}</div>${mediaOf("comments", c.id).length ? mediaGrid("comments", c.id, false) : ""}</div>`).join("") || `<p class="small mut">No comments yet. Type @ to tag someone.</p>`}</div>
+  <div class="f" style="position:relative;margin-top:10px"><label for="cmText">Add a comment</label><textarea id="cmText" placeholder="Type @ to tag someone" data-ckind="${esc(kind)}" data-cid="${esc(id)}"></textarea><div id="atList" class="atlist"></div></div>
+  <div id="cmMedia">${mediaGrid("comments", pendingCommentId)}</div>
+  <div class="row"><button class="btn p" data-act="postComment" data-kind="${esc(kind)}" data-id="${esc(id)}">Post comment</button></div>`;
+}
+function postComment(kind, id) {
+  const text = val("cmText"); const att = mediaOf("comments", pendingCommentId).length;
+  if (!text && !att) return toast("Write something or add a photo");
+  const mentions = people.filter(p => p.name && text.toLowerCase().includes("@" + p.name.toLowerCase())).map(p => p.user_id);
+  save("comments", {id: pendingCommentId, parentKind: kind, parentId: id, text, mentions, by: me.name || "", byId: acct ? acct.userId : "", at: nowStamp()}, "Posted");
+  pendingCommentId = uid(); toast(mentions.length ? `Posted. ${mentions.length} person${mentions.length > 1 ? "s" : ""} tagged` : "Posted");
+  reopenParent(kind, id);
+}
+function reopenParent(kind, id) {
+  if (kind === "equipment" && S.equipment[id]) return eqForm(S.equipment[id]);
+  if (kind === "workorders" && S.workorders[id]) return woForm(S.workorders[id]);
+}
+document.addEventListener("input", e => {
+  if (e.target.id !== "cmText") return;
+  const ta = e.target, before = ta.value.slice(0, ta.selectionStart), m = before.match(/@([\w.'-]*)$/), box = $("#atList");
+  if (!m) { box.innerHTML = ""; return; }
+  const q = m[1].toLowerCase(), hits = people.filter(p => p.name && p.user_id !== (acct && acct.userId) && p.name.toLowerCase().includes(q)).slice(0, 6);
+  box.innerHTML = hits.map(p => `<button type="button" class="atpick" data-atname="${esc(p.name)}">${esc(p.name)}<span class="small mut"> ${esc(deptName(p.team) || p.role || "")}</span></button>`).join("");
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-atname]"); if (!b) return;
+  const ta = $("#cmText"), pos = ta.selectionStart, before = ta.value.slice(0, pos).replace(/@[\w.'-]*$/, "@" + b.dataset.atname + " ");
+  ta.value = before + ta.value.slice(pos); ta.focus(); ta.selectionStart = ta.selectionEnd = before.length; $("#atList").innerHTML = "";
+});
+// Things that need this person: comments that tag them and open work orders assigned to them.
+const mineSeen = () => lsGet("seenMentions", []);
+function myInbox() {
+  if (!acct || !acct.userId) return [];
+  const seen = new Set(mineSeen());
+  const tags = list("comments").filter(c => (c.mentions || []).includes(acct.userId) && !seen.has(c.id)).map(c => ({key: c.id, kind: c.parentKind, id: c.parentId, title: `${c.by} tagged you`, sub: c.text.slice(0, 90), at: c.at}));
+  const asg = list("workorders").filter(w => w.assigneeId === acct.userId && !["Completed", "Verified", "Closed"].includes(w.status)).map(w => ({key: "", kind: "workorders", id: w.id, title: `Assigned to you: ${w.no}`, sub: w.description, at: w.date}));
+  return tags.concat(asg);
+}
+
 // ---------- departments setup ----------
 // Team leads pick their departments; RigLog suggests the usual equipment for each.
 // Everything is optional: untick what they don't have, change counts, add their own later.
@@ -1211,7 +1357,7 @@ function loadDemo() {
 
 // ---------- start ----------
 (async () => {
-  idb = await idbOpen();
+  idb = await idbOpen(); blobDb = await blobOpen();
   (await idbAll()).forEach(([k, v]) => { const [t, id] = k.split("/"); if (S[t]) S[t][id] = v; });
   go(); connect();
   if (!window.claude && "serviceWorker" in navigator && location.protocol === "https:") {
