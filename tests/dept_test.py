@@ -24,7 +24,7 @@ with sync_playwright() as p:
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
     A.goto(U); A.wait_for_timeout(700)
     A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(400)
-    A.fill("#coName","Obi Drilling"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(700); pick(A)
+    A.fill("#coName","Obi Drilling"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(700); pick(A)
     print("welcome:", "Set up departments" in A.inner_text("main"))
     A.click("text=Set up departments and equipment"); A.wait_for_timeout(400)
     # tick Drilling and Cementing; untick MWD; 2 mud pumps

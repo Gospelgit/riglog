@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (team photos)";
+const APP_VERSION = "9 Dec 2026 (company branding)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -207,11 +207,12 @@ async function refreshAccount() {
   if (!sb) return;
   const {data: {session}} = await sb.auth.getSession();
   if (!session) { if (acct) { acct = null; lsSet("acct", null); } return; }
-  const {data: mem, error} = await sb.from("members").select("company_id,name,role,team,team_lead,companies(name,join_code)").eq("user_id", session.user.id).limit(1);
+  const {data: mem, error} = await sb.from("members").select("company_id,name,role,team,team_lead,companies(name,join_code,brand_color,logo,brand_asked)").eq("user_id", session.user.id).limit(1);
   if (error) return;   // probably offline; keep the saved copy
   const m = mem[0];
   if (!m && acct && acct.companyId) wipeLocal();
-  const next = {userId: session.user.id, email: session.user.email, companyId: m ? m.company_id : null, companyName: m ? m.companies.name : "", joinCode: m ? m.companies.join_code : "", role: m ? m.role : "", name: m ? m.name : "", team: m ? m.team || "" : "", teamLead: !!(m && m.team_lead), pending: null};
+  const next = {userId: session.user.id, email: session.user.email, companyId: m ? m.company_id : null, companyName: m ? m.companies.name : "", joinCode: m ? m.companies.join_code : "", role: m ? m.role : "", name: m ? m.name : "", team: m ? m.team || "" : "", teamLead: !!(m && m.team_lead), pending: null,
+    brandColor: m ? m.companies.brand_color || "" : "", logo: m ? m.companies.logo || "" : "", brandAsked: !!(m && m.companies.brand_asked)};
   if (m && !m.team) { const rq = await sb.from("team_requests").select("id,team,status").eq("user_id", session.user.id).eq("company_id", m.company_id).eq("status", "pending").limit(1); if (!rq.error && rq.data[0]) next.pending = rq.data[0]; }
   if (acct && acct.team && next.team && acct.team !== next.team) { deptFilter = next.team; lsSet("deptFilter", deptFilter); }
   linkCompany(next); loadPeople();
@@ -493,7 +494,7 @@ let view = "dashboard", woMode = "board", query = "";
 function go() { const h = location.hash.slice(1), prev = view; view = ["dashboard","drilling","schedule","equipment","work","permits","more"].includes(h) ? h : "dashboard"; if (prev !== view) query = ""; render(); }
 addEventListener("hashchange", go);
 function render() {
-  $("#siteName").textContent = site || "";
+  $("#siteName").textContent = site || ""; applyBrand();
   document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.v === view));
   const v = $("#view"); const y = scrollY;
   const gate = needsAccount(), tgate = !gate && needsTeam(); $("#tabs").style.display = gate || tgate ? "none" : "";
@@ -504,6 +505,7 @@ function render() {
   if (!gate && !tgate && (view === "more" || view === "dashboard")) { loadRequests(); loadApprovals(); }
   document.querySelectorAll("table.stack").forEach(tb => { const hs = [...tb.querySelectorAll("thead th")].map(h => h.textContent); tb.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => td.setAttribute("data-l", hs[i] || ""))); });
   scrollTo(0, y); setSync(); hydrateMedia();
+  if (!gate && sb && acct && acct.role === "Owner" && acct.companyId && !acct.brandAsked && !brandShown && online() && !$("#sheet").classList.contains("on")) { brandShown = true; setTimeout(() => brandSheet(), 0); }
 }
 const planRow = p => { const d = due(p); return `<div class="item ${d.st}" data-plan="${esc(p.id)}"><div><div class="t">${esc(p.title)}</div><div class="m">${esc(eqName(p.equipmentId))}${p.ptwRequired ? " · PTW" : ""}</div></div><div class="end"><span class="pill ${pillOf(d.st)}">${esc(d.label)}</span>${d.next ? `<div class="m">next ${esc(d.next)}</div>` : ""}</div></div>`; };
 
@@ -567,7 +569,8 @@ function vMore() {
   <p class="small">Company code (to join ${esc(acct.companyName)}): <b class="cond" style="font-size:20px;letter-spacing:.08em">${esc(acct.joinCode)}</b><br><span class="mut">New people use this first, then their team code.</span></p>
   <div id="apprBox"></div><div id="reqBox"></div>
   <div class="scroll"><table><thead><tr><th>Member</th><th>Role</th><th>Team</th><th></th></tr></thead><tbody id="team"><tr><td colspan="4" class="small mut">${online() ? "Loading…" : "Team list needs signal"}</td></tr></tbody></table></div>
-  ${acct.role === "Owner" ? `<details style="margin-top:12px"><summary class="small"><b>Hand over ownership</b></summary><p class="small mut">For when the person who set up the company is leaving. The new owner can manage people and departments; you become a Supervisor.</p>
+  ${acct.role === "Owner" ? `<div class="row" style="margin-top:12px;align-items:center">${acct.logo ? `<img src="${esc(acct.logo)}" alt="" style="height:32px;max-width:96px;object-fit:contain;background:#fff;border-radius:6px;padding:2px">` : ""}<span class="swatch" style="background:${esc(acct.brandColor || "#EF9F27")}"></span><button class="btn" data-act="brand">Company logo and colour</button></div>
+    <details style="margin-top:12px"><summary class="small"><b>Hand over ownership</b></summary><p class="small mut">For when the person who set up the company is leaving. The new owner can manage people and departments; you become a Supervisor.</p>
     <div class="row"><select id="xferTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="xferOwner">Make owner</button></div></details>
     <details style="margin-top:8px"><summary class="small"><b>Delete company</b></summary><p class="small mut">Deletes the company with all its equipment, records, permits and members, for everyone. This cannot be undone. Export to Excel first if you need a copy.</p>
     <div class="row"><input type="text" id="delCoName" placeholder="Type the company name" style="flex:1"><button class="btn d" data-act="delCompany">Delete company</button></div></details>` : ""}
@@ -589,7 +592,7 @@ function vMore() {
   <div class="card"><h3 style="margin-top:0">Checklist library</h3><p class="small mut">${templateNames().length} equipment types available. Import your own library as CSV with columns: equipment, frequency (Daily / Weekly / Hours/Periodic), interval, activity, requirement, acceptance.</p>
   <div class="row"><button class="btn" data-act="importLib">Import CSV library</button>${tpl.length ? `<span class="small mut">${tpl.length} imported</span>` : ""}</div></div>
   <div class="card"><h3 style="margin-top:0">Data</h3><p class="small mut">Records save on this device first and sync when there is signal. Pending: ${outbox.length}.</p><div class="row"><button class="btn" data-act="demo">Load sample data</button><button class="btn d" data-act="clearDemo">Remove sample data</button></div></div></div>
-  <p class="small mut" style="margin-top:18px"><a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a> · RigLog version ${APP_VERSION} · Status codes: ${CODES.map(c => `<b>${c[0] === "NA" ? "N/A" : c[0]}</b> ${c[1]}`).join(" · ")}</p>`;
+  <p class="small mut" style="margin-top:18px"><a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a> · ${acct && (acct.logo || acct.brandColor) ? "Powered by RigLog · " : ""}RigLog version ${APP_VERSION} · Status codes: ${CODES.map(c => `<b>${c[0] === "NA" ? "N/A" : c[0]}</b> ${c[1]}`).join(" · ")}</p>`;
 }
 
 // ---------- sheets (forms) ----------
@@ -1377,4 +1380,117 @@ function loadDemo() {
     navigator.serviceWorker.register("sw.js", {updateViaCache: "none"}).then(r => r.update()).catch(() => {});
   }
 })();
+
+// ---------- company logo and colour (Owner only) ----------
+// The Owner can add the company logo and pick a brand colour. RigLog suggests a colour taken from the logo.
+// Only the accent (buttons, active tab, links) changes. Warning colours (overdue red, due-soon amber, OK green) never change.
+const DEFAULT_ACC = "#EF9F27";
+let brandShown = false, brandDraft = null;
+const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgb2hex = c => "#" + c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+const relLum = h => { const [r, g, b] = hex2rgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+const contrast = (a, b) => { const x = relLum(a), y = relLum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+const mixTo = (h, to, t) => { const a = hex2rgb(h), b = hex2rgb(to); return rgb2hex(a.map((v, i) => v + (b[i] - v) * t)); };
+// Darken (or lighten) the colour just enough to read against a background.
+const readableOn = (h, bg, to) => { for (let t = 0; t <= 1; t += .05) { const c = mixTo(h, to, t); if (contrast(c, bg) >= 4.5) return c; } return to; };
+function hueOf(h) { const [r, g, b] = hex2rgb(h).map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (!d) return {h: 0, s: 0}; let hh = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hh = (hh * 60 + 360) % 360;
+  const l = (mx + mn) / 2; return {h: hh, s: d / (1 - Math.abs(2 * l - 1))}; }
+function warnClash(h) { const {h: hh, s} = hueOf(h); if (s < .45) return "";
+  if (hh < 12 || hh > 345) return "This is close to the red RigLog uses for overdue work. Warnings will stay labelled, but a deeper or lighter shade may be clearer.";
+  if (hh > 100 && hh < 150) return "This is close to the green RigLog uses for work that is OK. Warnings will stay labelled, but another shade may be clearer.";
+  return ""; }
+function brandVars(c) {
+  return {acc: c, accInk: contrast(c, "#ffffff") >= contrast(c, "#1a1a1a") ? "#ffffff" : "#1a1a1a",
+    accDk: `light-dark(${readableOn(c, "#ffffff", "#000000")},${readableOn(c, "#181c21", "#ffffff")})`, accLt: readableOn(c, "#2C2C2A", "#ffffff")};
+}
+function applyBrand() {
+  const c = acct && acct.brandColor, rs = document.documentElement.style;
+  if (c) { const v = brandVars(c); rs.setProperty("--acc", v.acc); rs.setProperty("--accInk", v.accInk); rs.setProperty("--accDk", v.accDk); rs.setProperty("--accLt", v.accLt); }
+  else ["--acc", "--accInk", "--accDk", "--accLt"].forEach(k => rs.removeProperty(k));
+  const lg = document.querySelector(".top .logo"), want = acct && acct.logo ? acct.logo : "";
+  if (lg && lg.dataset.logo !== want) { lg.dataset.logo = want; lg.innerHTML = want ? `<img src="${esc(want)}" alt="${esc(acct.companyName || "Company")} logo" class="colog">` : "<i></i>RigLog"; }
+}
+// Shrink the logo to 256 px and keep it as a small image so it shows offline.
+async function logoData(file) {
+  const bmp = await createImageBitmap(file), s = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  let url = c.toDataURL("image/png");
+  if (url.length > 250000) { const w = document.createElement("canvas"); w.width = c.width; w.height = c.height; const x = w.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w.width, w.height); x.drawImage(c, 0, 0); url = w.toDataURL("image/jpeg", .85); }
+  return {url, colours: logoColours(c)};
+}
+// The main colours in a logo, most used first. Ignores white, black, greys and see-through parts.
+function logoColours(c) {
+  const s = Math.min(1, 64 / Math.max(c.width, c.height)), w = Math.max(1, Math.round(c.width * s)), h = Math.max(1, Math.round(c.height * s));
+  const t = document.createElement("canvas"); t.width = w; t.height = h; const x = t.getContext("2d"); x.drawImage(c, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, bins = {};
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 128) continue; const hx = rgb2hex([d[i], d[i + 1], d[i + 2]]), {h: hh, s: sat} = hueOf(hx), L = (Math.max(d[i], d[i + 1], d[i + 2]) + Math.min(d[i], d[i + 1], d[i + 2])) / 510;
+    if (sat < .25 || L > .93 || L < .07) continue;
+    const k = Math.round(hh / 15) % 24 + "-" + (L < .35 ? 0 : L < .65 ? 1 : 2); const b = bins[k] || (bins[k] = {n: 0, r: 0, g: 0, b: 0});
+    b.n++; b.r += d[i]; b.g += d[i + 1]; b.b += d[i + 2];
+  }
+  const tot = Object.values(bins).reduce((a, b) => a + b.n, 0);
+  return Object.values(bins).filter(b => b.n >= Math.max(3, tot * .05)).sort((a, b) => b.n - a.n).map(b => rgb2hex([b.r / b.n, b.g / b.n, b.b / b.n]))
+    .filter((c, i, a) => a.findIndex(o => contrast(o, c) < 1.25 && Math.abs(hueOf(o).h - hueOf(c).h) < 20) === i).slice(0, 5);
+}
+function brandPreview(c, logo) {
+  const v = brandVars(c || DEFAULT_ACC), clash = c ? warnClash(c) : "";
+  return `<div class="bprev"><div class="bbar">${logo ? `<img src="${esc(logo)}" alt="" class="colog">` : `<span class="dia" style="background:${v.acc}"></span><b>RigLog</b>`}<span class="small" style="color:#aeb6bf">${esc(acct.companyName)}</span></div>
+    <div class="btabs"><span style="color:${v.accLt};border-color:${v.acc}">Today</span><span>Equipment</span><span>Work</span></div>
+    <div style="padding:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="btn" style="background:${v.acc};color:${v.accInk};border-color:${v.acc};pointer-events:none">Raise permit</span>
+    <span class="pill r">Overdue</span><span class="pill a">Due soon</span><span class="pill g">OK</span></div></div>
+    <p class="small mut">Overdue, due soon and OK keep their usual colours so warnings always look the same.</p>${clash ? `<p class="small" style="color:var(--amb)">${esc(clash)}</p>` : ""}`;
+}
+function brandSheet(step) {
+  if (!acct || acct.role !== "Owner") return;
+  if (!brandDraft) brandDraft = {logo: acct.logo || "", colours: [], color: acct.brandColor || ""};
+  const b = brandDraft, co = esc(acct.companyName);
+  if (!step) step = "logo";
+  if (step === "logo") return open(head("Make RigLog yours") + `<p>Would you like to add the ${co} logo? It shows at the top of every screen for everyone in ${co}.</p>
+    ${b.logo ? `<p><img src="${esc(b.logo)}" alt="Company logo" style="max-height:96px;max-width:220px;object-fit:contain;background:#fff;border-radius:8px;padding:6px;border:1px solid var(--line)"></p>` : ""}
+    <div class="row"><button class="btn p" data-act="brLogo">${b.logo ? "Change logo" : "Add company logo"}</button>${b.logo ? `<button class="btn" data-act="brNoLogo">Remove logo</button><button class="btn" data-act="brNext">Next: colour</button>` : `<button class="btn" data-act="brNext">Not now</button>`}</div>
+    <p class="small mut">PNG with a see-through background looks best. Only you, the owner, can change this.</p><p class="small" id="brMsg"></p>`);
+  // colour step: suggest the main colour from the logo, or ask about keeping safety yellow
+  const sug = b.colours[0] || "";
+  if (!b.color && sug) b.color = sug;
+  const cur = b.color || DEFAULT_ACC, isDefault = !b.color;
+  const q = sug && b.color === sug ? `We picked this colour from your logo. Would you like to keep this colour for ${co}?`
+          : isDefault ? (b.logo && !sug ? `Your logo has no strong colour, so RigLog is using safety yellow. Would you like to keep safety yellow for ${co}, or choose your company colour?` : `RigLog uses safety yellow. Would you like to keep it for ${co}, or choose your company colour?`)
+          : `Would you like to keep this colour for ${co}?`;
+  const chips = [...new Set([...b.colours, DEFAULT_ACC])];
+  open(head("Company colour") + `<p>${q}</p>${brandPreview(b.color, b.logo)}
+    <div class="row" style="margin:10px 0;align-items:center">${chips.map(c => `<button class="swatch big ${c.toLowerCase() === cur.toLowerCase() ? "on" : ""}" data-act="brPick" data-c="${esc(c)}" style="background:${esc(c)}" aria-label="${c === DEFAULT_ACC ? "Safety yellow" : "Colour " + esc(c)}"></button>`).join("")}
+    <label class="small" style="display:flex;align-items:center;gap:6px">Other <input type="color" id="brOther" value="${esc(cur)}" style="width:44px;height:36px;padding:0;border:0;background:none"></label></div>
+    <div class="row"><button class="btn p" data-act="brSave" style="background:${brandVars(cur).acc};color:${brandVars(cur).accInk};border-color:${brandVars(cur).acc}">Keep this colour</button>${isDefault ? "" : `<button class="btn" data-act="brDefault">Keep safety yellow instead</button>`}<button class="btn" data-act="brBack">Back</button></div><p class="small" id="brMsg"></p>`);
+}
+async function brandSave() {
+  const b = brandDraft, msg = t => { const m = $("#brMsg"); if (m) m.textContent = t; };
+  if (!online()) return msg("Needs signal to save. Try again when you're connected.");
+  msg("Saving…");
+  const r = await sb.rpc("set_company_brand", {p_company: acct.companyId, p_color: b.color || "", p_logo: b.logo || ""});
+  if (r.error) return msg(r.error.message.includes("owner") ? "Only the owner can change the logo and colour." : r.error.message);
+  acct.brandColor = b.color || ""; acct.logo = b.logo || ""; acct.brandAsked = true; lsSet("acct", acct); brandDraft = null;
+  close(); toast("Company look saved for everyone in " + acct.companyName);
+}
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-act]"); if (!t) return;
+  const a = t.dataset.act;
+  if (a === "brand") { brandDraft = null; return brandSheet(); }
+  if (a === "brNext") return brandSheet("colour");
+  if (a === "brBack") return brandSheet("logo");
+  if (a === "brNoLogo") { brandDraft.logo = ""; brandDraft.colours = []; return brandSheet("logo"); }
+  if (a === "brPick") { brandDraft.color = t.dataset.c === DEFAULT_ACC ? "" : t.dataset.c; return brandSheet("colour"); }
+  if (a === "brDefault") { brandDraft.color = ""; return brandSheet("colour"); }
+  if (a === "brSave") return brandSave();
+  if (a === "brLogo") {
+    const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/png,image/jpeg,image/webp,image/svg+xml";
+    inp.onchange = async () => { const f = inp.files[0]; if (!f) return;
+      try { const r = await logoData(f); brandDraft.logo = r.url; brandDraft.colours = r.colours; brandDraft.color = r.colours[0] || ""; brandSheet("colour"); }
+      catch { const m = $("#brMsg"); if (m) m.textContent = "Could not read that image. Try a PNG or JPG."; } };
+    inp.click();
+  }
+});
+document.addEventListener("change", e => { if (e.target.id === "brOther" && brandDraft) { brandDraft.color = e.target.value.toLowerCase() === DEFAULT_ACC.toLowerCase() ? "" : e.target.value; brandSheet("colour"); } });
 }

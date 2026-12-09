@@ -39,6 +39,9 @@ button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
 <style>
 .top{position:sticky;top:0;z-index:20;background:var(--bar);color:#fff;display:flex;align-items:center;gap:12px;padding:10px max(4vw,14px)}
 .logo{font:700 22px "IBM Plex Sans Condensed",sans-serif;display:flex;align-items:center;gap:8px}
+.logo .colog{height:30px;max-width:120px;object-fit:contain;background:#fff;border-radius:6px;padding:2px 4px;display:block}
+.swatch{width:22px;height:22px;border-radius:50%;display:inline-block;border:2px solid var(--line)}.swatch.big{width:40px;height:40px;cursor:pointer;padding:0}.swatch.on{outline:3px solid var(--ink);outline-offset:2px}
+.bprev{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:10px 0;background:var(--bg)}.bprev .bbar{background:#2C2C2A;color:#fff;display:flex;align-items:center;gap:10px;padding:10px 12px}.bprev .colog{height:28px;max-width:110px;object-fit:contain;background:#fff;border-radius:6px;padding:2px 4px}.bprev .dia{width:12px;height:12px;transform:rotate(45deg);display:inline-block}.bprev .btabs{background:#2C2C2A;display:flex;gap:16px;padding:0 12px;font-size:13px;color:#aeb6bf}.bprev .btabs span{padding:8px 0;border-bottom:3px solid transparent}
 .logo i{width:14px;height:14px;background:var(--acc);display:inline-block;transform:rotate(45deg)}
 .site{color:#aeb6bf;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sync{margin-left:auto;font-size:13px;padding:4px 10px;border-radius:99px;background:#2a3037;white-space:nowrap}
@@ -46,7 +49,7 @@ button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
 .sync.ok::before{background:#69db7c}.sync.off::before{background:#ffb347}.sync.loc::before{background:#aeb6bf}
 nav.tabs{display:flex;gap:4px;padding:0 max(4vw,14px);background:var(--bar);overflow-x:auto}
 nav.tabs a{color:#cfd5db;text-decoration:none;padding:10px 14px;font-weight:500;border-bottom:3px solid transparent;white-space:nowrap}
-nav.tabs a.on{color:#FAC775;border-color:var(--acc)}
+nav.tabs a.on{color:var(--accLt,#FAC775);border-color:var(--acc)}
 main{max-width:1180px;margin:0 auto;padding:20px max(4vw,14px) 96px}
 @media(max-width:700px){nav.tabs{position:fixed;bottom:0;left:0;right:0;z-index:20;justify-content:space-between;padding:0 4px env(safe-area-inset-bottom)}
 nav.tabs a{flex:1;text-align:center;padding:12px 1px;font-size:12px;letter-spacing:-.2px;border-bottom:0;border-top:3px solid transparent}nav.tabs a.on{border-color:var(--acc)}h2{font-size:24px}}

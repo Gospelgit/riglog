@@ -16,7 +16,7 @@ tabs=lambda pg: [a.inner_text() for a in pg.locator("#tabs a").all() if a.is_vis
 with sync_playwright() as p:
     b=p.chromium.launch(); A=page(b); A.goto(U); A.wait_for_timeout(600)
     A.fill("#auEmail","owner@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
-    A.fill("#coName","Obi"); A.fill("#coMe2","Caleb"); A.click("[data-act=coCreate]"); A.wait_for_timeout(800)
+    A.fill("#coName","Obi"); A.fill("#coMe2","Caleb"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(800)
     print("owner gate:", A.inner_text("main")[:28].replace("\n"," "), "| tabs hidden:", not A.is_visible("#tabs"))
     A.fill("#ntName","Drilling"); A.click("[data-act=newTeam]"); A.wait_for_timeout(500)
     print("setup sheet opened:", A.is_visible("#panel") and "Departments and equipment" in A.inner_text("#panel"))

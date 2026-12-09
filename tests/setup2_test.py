@@ -13,7 +13,7 @@ with sync_playwright() as p:
     b=p.chromium.launch(); A=b.new_context(viewport={"width":420,"height":900}).new_page(); A.on("pageerror",lambda e: errs.append(str(e))); A.route("**/*",route)
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
     A.goto(U); A.wait_for_timeout(500); A.fill("#auEmail","l@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
-    A.fill("#coName","Obi"); A.fill("#coMe2","Lead"); A.click("[data-act=coCreate]"); A.wait_for_timeout(800)
+    A.fill("#coName","Obi"); A.fill("#coMe2","Lead"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(800)
     A.fill("#ntName","Cementing"); A.click("[data-act=newTeam]"); A.wait_for_timeout(700)
     cards=A.locator("#panel .card label.chk[style*='font-weight']").all_inner_texts(); print("order:", [c.strip()[:30] for c in cards[:3]])
     print("ticked by default:", A.locator('#panel input[name=seq]:checked').count())

@@ -24,7 +24,7 @@ with sync_playwright() as p:
     A.add_init_script('window.__SB=window.__SB||{"users":{},"companies":[],"members":[],"records":[]}')
     A.goto(U); A.wait_for_timeout(600)
     A.fill("#auEmail","g@x.ng"); A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300)
-    A.fill("#coName","Obi"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(500); pick(A)
+    A.fill("#coName","Obi"); A.fill("#coMe2","Gospel"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(500); pick(A)
     A.goto(U+"#drilling"); A.wait_for_timeout(300); print("empty:", "No shift reports yet" in A.inner_text("main"))
     for i,(d,h,fr,to,dh,tq,op,spp,fl,loss,bg,mg,mi,mo) in enumerate(S):
         A.click("[data-act=newRpt]"); A.wait_for_timeout(250)

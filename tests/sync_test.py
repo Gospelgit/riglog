@@ -41,8 +41,8 @@ with sync_playwright() as p:
     A.fill("#auEmail","caleb@co.ng"); A.fill("#auPw","short"); A.click("[data-act=auSignup]"); A.wait_for_timeout(300); print("short pw:", A.inner_text("#auMsg"))
     A.fill("#auPw","longpassword1"); A.click("[data-act=auSignup]"); A.wait_for_timeout(500)
     assert "Set up your company" in main(A)
-    A.fill("#coName","Obi Drilling Services"); A.click("[data-act=coCreate]"); A.wait_for_timeout(300); pick(A); print("no name:", A.inner_text("#auMsg2"))
-    A.fill("#coMe2","Caleb Obi"); A.click("[data-act=coCreate]"); A.wait_for_timeout(700); pick(A)
+    A.fill("#coName","Obi Drilling Services"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(300); pick(A); print("no name:", A.inner_text("#auMsg2"))
+    A.fill("#coMe2","Caleb Obi"); A.click("[data-act=coCreate]"); A.wait_for_timeout(900); A.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); A.wait_for_timeout(700); pick(A)
     print("A after create:", main(A)[:60].replace("\n"," | "), "| sync:", A.inner_text("#sync"))
     A.click("text=Load sample data to try it"); A.wait_for_timeout(1500)
     print("A sync:", A.inner_text("#sync"), "| server records:", A.evaluate("window.__SB.records.length"))
@@ -79,7 +79,7 @@ with sync_playwright() as p:
     # isolation: another company cannot see
     cc,C=newpage(b); C.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); C.goto(U); C.wait_for_timeout(600)
     C.fill("#auEmail","other@x.ng"); C.fill("#auPw","longpassword3"); C.click("[data-act=auSignup]"); C.wait_for_timeout(300)
-    C.fill("#coName","Other Co"); C.fill("#coMe2","Ola"); C.click("[data-act=coCreate]"); C.wait_for_timeout(800); pick(C)
+    C.fill("#coName","Other Co"); C.fill("#coMe2","Ola"); C.click("[data-act=coCreate]"); C.wait_for_timeout(900); C.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); C.wait_for_timeout(800); pick(C)
     print("C (other company) sees:", C.inner_text("main")[:40].replace("\n"," "))
     # sign out
     B.goto(U+"#more"); B.wait_for_timeout(400); B.on("dialog", lambda d: d.accept()); B.click("[data-act=signOut]"); B.wait_for_timeout(400); print("B signed out:", "Sign in to RigLog" in main(B))
