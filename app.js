@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (people)";
+const APP_VERSION = "9 Dec 2026 (predictions)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -269,6 +269,58 @@ function due(p) {
   return {st: left < 0 ? "r" : left <= warn ? "a" : "g", label: left < 0 ? Math.abs(left) + " d overdue" : left === 0 ? "Due today" : left + " d left", left, sort: left, next: fmtD(next)};
 }
 const pillOf = st => ({r: "r", a: "a", g: "g", n: "n"}[st]);
+// ---------- prediction ----------
+// Starts from a sourced typical figure when we have one, then moves toward the equipment's own
+// failure history as repairs are logged. No percentages: we show a confidence level instead.
+const FAMILIES = {
+  rotating: {label: "Run-hours model", unit: "h", basis: "hours"},
+  downhole: {label: "Downhole tool model", unit: "h", basis: "hours"},
+  calendar: {label: "Calendar model", unit: "days", basis: "days"}
+};
+const familyOf = type => (window.RIGLOG_MODELS || {})[type] || (templateItems(type).some(i => i.freq === "Hours") ? "rotating" : "calendar");
+const dayN = d => Math.round(new Date(d + "T00:00:00").getTime() / 864e5);
+function failuresOf(e) {
+  const wo = list("workorders").filter(w => w.equipmentId === e.id && ["Corrective", "Breakdown"].includes(w.type)).map(w => ({date: w.date, hours: w.hours, what: w.description, wo: w.no}));
+  return (e.history || []).map(h => ({date: h.date, hours: h.hours, what: h.what, hid: h.id})).concat(wo).filter(f => f.date).sort((a, b) => a.date.localeCompare(b.date) || (a.hours || 0) - (b.hours || 0));
+}
+function predict(e) {
+  const fam = familyOf(e.type), F = FAMILIES[fam], typ = (window.RIGLOG_TYPICAL || {})[e.type], ev = failuresOf(e);
+  const at = x => F.basis === "hours" ? (x.hours == null || x.hours === "" ? null : +x.hours) : dayN(x.date);
+  const pts = [];
+  if (F.basis === "hours" && e.overhaulHours != null && e.overhaulHours !== "") pts.push(+e.overhaulHours);
+  if (F.basis === "days" && e.inService) pts.push(dayN(e.inService));
+  ev.forEach(x => { const v = at(x); if (v != null) pts.push(v); });
+  const gaps = []; for (let i = 1; i < pts.length; i++) if (pts[i] - pts[i - 1] > 0) gaps.push(pts[i] - pts[i - 1]);
+  const k = gaps.length, prior = typ ? +typ.value : null, W = 2;
+  const out = {fam, model: F.label, unit: F.unit, failures: ev.length, k, typical: typ};
+  if (!k && prior == null) return Object.assign(out, {conf: "none"});
+  const est = prior == null ? gaps.reduce((a, b) => a + b, 0) / k : (prior * W + gaps.reduce((a, b) => a + b, 0)) / (W + k);
+  const last = pts.length ? pts[pts.length - 1] : (F.basis === "hours" ? 0 : dayN(e.hoursAt || today()));
+  const now = F.basis === "hours" ? (+e.hours || 0) : dayN(today());
+  const next = last + est, left = next - now;
+  const st = left <= 0 ? "r" : left <= est * 0.15 ? "a" : "g";
+  const conf = k === 0 ? "typical" : k <= 2 ? "early" : "own";
+  const nextTxt = F.basis === "hours" ? `around ${Math.round(next).toLocaleString()} h` : `around ${fmtD(new Date(next * 864e5).toISOString().slice(0, 10))}`;
+  return Object.assign(out, {conf, est, next, left, st, nextTxt});
+}
+const CONF = {none: ["n", "No figure yet"], typical: ["b", "Industry typical"], early: ["a", "Early estimate"], own: ["g", "Based on your data"]};
+const PRED_HELP = "RigLog gives a figure once you log at least one past failure or repair for this equipment, plus when it was overhauled or put in service. It gets sharper with every repair you log. Typical industry figures are only shown when we have a source for them.";
+function predCard(e) {
+  const p = predict(e), [cc, cl] = CONF[p.conf];
+  const body = p.conf === "none"
+    ? `<p class="small">No typical figure yet for ${esc(e.type)}.</p><p class="small mut">Log past failures below, or just keep using RigLog: every repair from a failed check counts.</p>`
+    : `<p><b>Next likely repair: ${esc(p.nextTxt)}</b> <span class="pill ${p.st}">${p.left <= 0 ? "past the usual interval" : Math.round(p.left).toLocaleString() + " " + p.unit + " to go"}</span></p>
+       <p class="small mut">Usual interval for this unit: about ${Math.round(p.est).toLocaleString()} ${p.unit}, from ${p.k} interval${p.k === 1 ? "" : "s"} between failures${p.typical ? " and the industry figure" : ""}.</p>`;
+  const hist = (e.history || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+  return `<div class="card" style="margin:14px 0"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Prediction</h3><span class="pill ${cc}">${cl}</span></div>
+  <p class="small mut" style="margin:4px 0 8px">${esc(p.model)} · ${p.failures} failure${p.failures === 1 ? "" : "s"} on record</p>${body}
+  <details style="margin-bottom:6px"><summary class="small">ⓘ How predictions work</summary><p class="small mut">${esc(PRED_HELP)}</p></details>
+  <details id="logPast"><summary class="small"><b>Log a past failure</b></summary>
+  <div class="grid g2"><div class="f"><label for="h_date">Date</label><input type="date" id="h_date" value="${today()}"></div><div class="f"><label for="h_hours">Hours at failure</label><input type="number" id="h_hours" inputmode="numeric"></div></div>
+  <div class="f"><label for="h_what">What failed</label><input type="text" id="h_what" placeholder="e.g. fluid end valve washed out"></div>
+  <button class="btn" data-act="addHist" data-id="${esc(e.id)}">Add to history</button>
+  ${hist.length ? `<div class="list" style="margin-top:10px">${hist.map(h => `<div class="item n"><div><div class="t">${esc(h.what || "Failure")}</div><div class="m">${esc(fmtD(h.date))}${h.hours != null && h.hours !== "" ? " · " + esc(h.hours) + " h" : ""}</div></div><button class="btn s d" data-act="delHist" data-id="${esc(e.id)}" data-h="${esc(h.id)}">Remove</button></div>`).join("")}</div>` : ""}</details></div>`;
+}
 function templateNames() { return [...new Set(Object.keys(window.RIGLOG_TEMPLATES || {}).concat(list("templates").map(t => t.name)))].sort(); }
 function templateItems(name) {
   const own = list("templates").find(t => t.name === name); if (own) return own.items;
@@ -317,6 +369,8 @@ function vDash() {
   <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
   <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
   <div><h3>Waiting for sign-off</h3><div class="list">${toSign.map(r => `<div class="item ${r.status === "Submitted" ? "a" : "n"}" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title)}</div><div class="m">${esc(eqName(r.equipmentId))} · ${esc(fmtD(r.date))}</div></div><div class="end"><span class="pill ${r.status === "Submitted" ? "a" : "b"}">${esc(r.status === "Submitted" ? "Needs supervisor" : "Needs rig manager")}</span></div></div>`).join("") || `<div class="empty">All records signed off.</div>`}</div>
+  ${(() => { const pr = list("equipment").filter(inDept).map(e => [e, predict(e)]).filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].left - b[1].left).slice(0, 6);
+     return pr.length ? `<h3>Predicted to need repair soon</h3><div class="list">${pr.map(([e, p]) => `<div class="item ${p.st}" data-eq="${esc(e.id)}"><div><div class="t">${esc(e.tag)} · ${esc(e.name)}</div><div class="m">${esc(p.nextTxt)} · ${esc(CONF[p.conf][1])}</div></div></div>`).join("")}</div>` : ""; })()}
   <h3>Permits</h3><p class="mut">${activePTW} approved or active · <a href="#permits">open permits</a></p></div></div>`;
 }
 function vSched() {
@@ -418,8 +472,11 @@ function eqForm(e) {
   <div class="f"><label for="e_serial">Serial no.</label><input type="text" id="e_serial" value="${esc(e.serial)}"></div>
   <div class="f"><label for="e_cert">Certification due</label><input type="date" id="e_cert" value="${esc(e.certDue)}"></div>
   <div class="f"><label for="e_loc">Location</label><input type="text" id="e_loc" value="${esc(e.location)}"></div>
+  <div class="f"><label for="e_insvc">In service since (optional)</label><input type="date" id="e_insvc" value="${esc(e.inService)}"></div>
+  <div class="f"><label for="e_ohh">Hours at last overhaul (optional)</label><input type="number" id="e_ohh" value="${esc(e.overhaulHours ?? "")}" inputmode="numeric"></div>
   <div class="f"><label for="e_dept">Department</label><select id="e_dept"><option value="">None</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === (e.dept || (isNew && deptFilter !== "all" ? deptFilter : "")) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div></div>
   <div class="row"><button class="btn p" data-act="saveEq" data-id="${esc(e.id)}" data-new="${isNew ? 1 : ""}">Save</button>${isNew ? "" : `<button class="btn" data-act="hours" data-id="${esc(e.id)}">Log hours</button><button class="btn d" data-act="delEq" data-id="${esc(e.id)}">Delete</button>`}</div>
+  ${isNew ? "" : predCard(e)}
   ${isNew ? "" : `<h3>Maintenance tasks</h3><div class="list">${list("plans").filter(p => p.equipmentId === e.id).sort((a, b) => due(a).sort - due(b).sort).map(planRow).join("")}</div>
   <h3>History</h3><div class="list">${list("records").filter(r => r.equipmentId === e.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15).map(r => `<div class="item n" data-rec="${esc(r.id)}"><div><div class="t">${esc(r.title)}</div><div class="m">${esc(fmtD(r.date))} · ${esc(r.status)}</div></div></div>`).join("") || `<div class="empty">No records yet.</div>`}</div>`}`);
 }
@@ -513,6 +570,9 @@ document.addEventListener("click", async e => {
     case "close": return close();
     case "newEq": return eqForm(null);
     case "setup": return setupSheet(t.dataset.dept || "");
+    case "addHist": { const eq = S.equipment[id]; const d = val("h_date"); if (!d) return toast("Pick the date");
+      eq.history = (eq.history || []).concat([{id: uid(), date: d, hours: num(val("h_hours")), what: val("h_what")}]); save("equipment", eq, "Past failure logged"); toast("Added"); eqForm(eq); const lg = $("#logPast"); if (lg) lg.open = true; return; }
+    case "delHist": { const eq = S.equipment[id]; eq.history = (eq.history || []).filter(h => h.id !== t.dataset.h); save("equipment", eq, "Past failure removed"); return eqForm(eq); }
     case "setupDepts": return setupApply();
     case "addDept": { const nm = val("newDept"); if (!nm) return toast("Type a department name"); if (depts().some(d => d.name.toLowerCase() === nm.toLowerCase())) return toast("That department exists");
       save("departments", {id: uid(), name: nm}, "Created"); return setupSheet(""); }
@@ -552,7 +612,7 @@ document.addEventListener("click", async e => {
     case "saveEq": {
       const tag = val("e_tag"), name = val("e_name"); if (!tag || !name) return toast("Equipment ID and name are needed");
       const isNew = !!t.dataset.new, cur = S.equipment[id] || {id};
-      const eq = Object.assign(cur, {tag, name, status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc"), dept: val("e_dept")});
+      const eq = Object.assign(cur, {tag, name, status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc"), dept: val("e_dept"), inService: val("e_insvc"), overhaulHours: num(val("e_ohh"))});
       if (isNew) { eq.type = val("e_type"); save("equipment", eq, "Added"); plansFromTemplate(eq.id, eq.type).forEach(p => { p.lastDate = today(); p.lastHours = eq.hours; p.baseline = true; save("plans", p); }); toast("Added with its maintenance tasks"); }
       else save("equipment", eq, "Edited");
       return close();
@@ -569,6 +629,7 @@ document.addEventListener("click", async e => {
       const before = cur.status;
       Object.assign(cur, {equipmentId: val("w_eq"), type: val("w_type"), priority: val("w_pri"), status: val("w_st"), result: val("w_res"), assignee: val("w_asg"), ptwNo: val("w_ptw"), downtime: num(val("w_down")), description: val("w_desc"), findings: val("w_find"), corrective: val("w_corr"), parts: val("w_parts"), labour: num(val("w_lab"))});
       if (["Completed", "Verified", "Closed"].includes(cur.status) && !cur.completed) cur.completed = today();
+      if (cur.hours == null && S.equipment[cur.equipmentId]) cur.hours = S.equipment[cur.equipmentId].hours;
       save("workorders", cur, meta.isNew ? "Created" : before !== cur.status ? "Status: " + before + " → " + cur.status : "Edited"); toast("Saved"); return close();
     }
     case "delWO": if (t.dataset.sure) { remove("workorders", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
@@ -620,7 +681,7 @@ function submitRec(p) {
   const bad = items.filter(i => ["D", "CA", "OOS"].includes(i.code));
   const oos = bad.some(i => i.code === "OOS");
   if (bad.length) {
-    save("workorders", {id: uid(), no: nextNo("workorders", "WO"), date: today(), equipmentId: p.equipmentId, type: "Corrective", priority: oos ? "High" : "Medium", status: "Open", result: oos ? "OOS" : bad.some(i => i.code === "CA") ? "CA" : "D",
+    save("workorders", {id: uid(), no: nextNo("workorders", "WO"), date: today(), equipmentId: p.equipmentId, type: "Corrective", hours: eq ? eq.hours : null, priority: oos ? "High" : "Medium", status: "Open", result: oos ? "OOS" : bad.some(i => i.code === "CA") ? "CA" : "D",
       description: "From " + p.title + ": " + bad.map(i => i.activity + (i.note ? " (" + i.note + ")" : "")).join("; "), findings: r.findings, demo: p.demo}, "Raised from inspection");
     if (oos && eq) { eq.status = "Out of service"; }
     toast(bad.length + " defect(s) found. Work order raised" + (oos ? "; equipment marked Out of service" : ""));

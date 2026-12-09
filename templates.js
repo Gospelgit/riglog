@@ -185,3 +185,18 @@ window.RIGLOG_PREFIX = {"Top Drive": "TD", "Drawworks": "DW", "Hoisting Equipmen
   "Drill String": "DS", "Mud Motor": "MM", "MWD Tool": "MWD", "Shale Shaker": "SS", "Solids Control and Degasser": "SC", "Mud Tanks and Trip Tank": "MT",
   "Cementing Unit": "CU", "Bulk Cement System": "BC", "Batch Mixer": "BM", "Cementing Head and Plugs": "CH", "High-Pressure Treating Iron": "HPI",
   "Diesel Engine": "DE", "Air Compressor": "AC", "Crane": "CR", "Generator": "GEN", "Power System (SCR/VFD)": "PWR", "Fire Extinguishers": "FE", "Gas Detector": "GD"};
+
+// Prediction model family per equipment type. Each family uses its own clock:
+//   rotating = run hours between failures (engines, pumps, hoisting, rotating machinery)
+//   downhole = circulating/run hours of tools that go in the hole and come back for redress
+//   calendar = days between failures (inspected or certified on a calendar, little run-hour wear)
+// typical = sourced industry figure in the family's unit, or null when we have no source yet.
+window.RIGLOG_MODELS = {
+  "Diesel Engine": "rotating", "Generator": "rotating", "Mud Pump": "rotating", "Air Compressor": "rotating", "Crane": "rotating",
+  "Top Drive": "rotating", "Drawworks": "rotating", "Hoisting Equipment": "rotating", "Drill Line": "rotating", "Shale Shaker": "rotating",
+  "Solids Control and Degasser": "rotating", "Power System (SCR/VFD)": "rotating", "Cementing Unit": "rotating", "Batch Mixer": "rotating",
+  "Mud Motor": "downhole", "MWD Tool": "downhole", "Drill String": "downhole",
+  "BOP and Well Control": "calendar", "Mud Tanks and Trip Tank": "calendar", "Bulk Cement System": "calendar", "Cementing Head and Plugs": "calendar",
+  "High-Pressure Treating Iron": "calendar", "Fire Extinguishers": "calendar", "Gas Detector": "calendar"
+};
+window.RIGLOG_TYPICAL = {};   // e.g. {"Mud Pump": {value: 0, unit: "h", source: "..."}} — added only with a source.
