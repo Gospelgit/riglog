@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "10 Dec 2026 (flat)";
+const APP_VERSION = "10 Dec 2026 (sign-in fallback)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -203,12 +203,24 @@ async function connect() {
   setInterval(() => { if (document.visibilityState === "visible") { flush(); pull(); } }, 30000);
 }
 // Reads who is signed in and which company they belong to. Works from the saved copy when offline.
+let dbBehind = 0;
 async function refreshAccount() {
   if (!sb) return;
   const {data: {session}} = await sb.auth.getSession();
   if (!session) { if (acct) { acct = null; lsSet("acct", null); } return; }
-  const {data: mem, error} = await sb.from("members").select("company_id,name,role,team,team_lead,approved,companies(name,join_code,brand_color,logo,brand_asked,join_policy,email_domain,extra_domains)").eq("user_id", session.user.id).limit(1);
-  if (error) return;   // probably offline; keep the saved copy
+  // Newest columns first. If the database hasn't had the newer migrations yet, fall back step by step
+  // so people can still sign in (the Owner sees a "database update needed" note in More).
+  const SELECTS = ["company_id,name,role,team,team_lead,approved,companies(name,join_code,brand_color,logo,brand_asked,join_policy,email_domain,extra_domains)",
+    "company_id,name,role,team,team_lead,companies(name,join_code,brand_color,logo,brand_asked)",
+    "company_id,name,role,team,team_lead,companies(name,join_code)",
+    "company_id,name,role,companies(name,join_code)"];
+  let mem = null, error = null, level = 0;
+  for (; level < SELECTS.length; level++) {
+    ({data: mem, error} = await sb.from("members").select(SELECTS[level]).eq("user_id", session.user.id).limit(1));
+    if (!error || !/column|does not exist|could not find|schema cache|relationship/i.test(error.message || "")) break;
+  }
+  if (error) { console.warn("RigLog: could not load account", error); return "failed"; }   // probably offline; keep the saved copy
+  dbBehind = level;
   let m = mem[0], waiting = null;
   // Joined with a personal email and not approved yet: can sign in, but sees nothing of the company.
   if (m && m.approved === false) { waiting = {company: lsGet("joinName", "") || "the company", companyId: m.company_id}; m = null; }
@@ -377,7 +389,8 @@ async function authAction(kind) {
       if (!email) return say("Enter your email first.");
       const {error} = await withTimeout(sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname})); return say(error ? authErr(error.message) : "Password reset email sent. Check your inbox.", !error);
     }
-    await withTimeout(refreshAccount()); authDraft.email = authDraft.pw = ""; authMode = "signin"; render(); flush(); pull();
+    if (await withTimeout(refreshAccount()) === "failed" && !acct) return say("You're signed in, but RigLog couldn't load your company. Check your signal and try again.");
+    authDraft.email = authDraft.pw = ""; authMode = "signin"; render(); flush(); pull();
   } catch (e) { say(e && e.message === "timeout" ? "No answer from the server. Your signal may be weak. Try again." : "Could not reach the server. Check your signal and try again."); }
   finally { busy(false); }
 }
@@ -613,6 +626,7 @@ function vMore() {
   <p class="small">Company code (to join ${esc(acct.companyName)}): <b class="cond" style="font-size:20px;letter-spacing:.08em">${esc(acct.joinCode)}</b><br><span class="mut">New people use this first, then their team code.</span></p>
   <div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div>
   <div class="scroll"><table><thead><tr><th>Member</th><th>Role</th><th>Team</th><th></th></tr></thead><tbody id="team"><tr><td colspan="4" class="small mut">${online() ? "Loading…" : "Team list needs signal"}</td></tr></tbody></table></div>
+  ${dbBehind && isAdmin() ? `<div class="aumsg on" style="margin-top:12px">The database needs an update before some features work. Run the newest migration files in the Supabase SQL Editor, in order.</div>` : ""}
   ${acct.role === "Owner" ? `<details style="margin-top:12px" id="joinRules"><summary class="small"><b>Who can join</b> · ${acct.joinPolicy === "company_only" ? "company email only" : "personal emails need approval"}</summary>
     <p class="small mut">Company emails: <b>@${esc(acct.emailDomain || "your domain")}</b>${(acct.extraDomains || []).map(d => `, <b>@${esc(d)}</b>`).join("")}. These join straight in.</p>
     <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="jpol" value="approve_personal" ${acct.joinPolicy !== "company_only" ? "checked" : ""}> <span><b>Personal emails need approval.</b> Gmail, Yahoo and others can ask to join; an Owner or Admin approves them.</span></label>

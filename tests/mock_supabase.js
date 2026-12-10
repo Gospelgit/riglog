@@ -17,6 +17,9 @@
     function run() {
       if (offline()) throw new TypeError("Failed to fetch");
       if (!uid()) return err("permission denied", "42501");
+      // simulate a database that hasn't had the newer migrations: window.__oldCols = ["approved","brand_color",...]
+      const miss = (window.__oldCols || []).find(c => sel.split(/[,()]/).includes(c));
+      if (miss) return err(`column ${table}.${miss} does not exist`, "42703");
       if (table === "records") {
         if (mode === "upsert") {
           if (!isMember(payload.company_id)) return err('new row violates row-level security policy for table "records"', "42501");
