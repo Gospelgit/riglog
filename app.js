@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "9 Dec 2026 (approval emails)";
+const APP_VERSION = "10 Dec 2026 (light and clean)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -1453,7 +1453,7 @@ function loadDemo() {
 // ---------- company logo and colour (Owner only) ----------
 // The Owner can add the company logo and pick a brand colour. RigLog suggests a colour taken from the logo.
 // Only the accent (buttons, active tab, links) changes. Warning colours (overdue red, due-soon amber, OK green) never change.
-const DEFAULT_ACC = "#EF9F27";
+const DEFAULT_ACC = "#185FA5", SAFETY_YELLOW = "#EF9F27";
 let brandShown = false, brandDraft = null;
 const hex2rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const rgb2hex = c => "#" + c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
@@ -1471,7 +1471,7 @@ function warnClash(h) { const {h: hh, s} = hueOf(h); if (s < .45) return "";
   return ""; }
 function brandVars(c) {
   return {acc: c, accInk: contrast(c, "#ffffff") >= contrast(c, "#1a1a1a") ? "#ffffff" : "#1a1a1a",
-    accDk: `light-dark(${readableOn(c, "#ffffff", "#000000")},${readableOn(c, "#181c21", "#ffffff")})`, accLt: readableOn(c, "#2C2C2A", "#ffffff")};
+    accDk: `light-dark(${readableOn(c, "#ffffff", "#000000")},${readableOn(c, "#181c21", "#ffffff")})`, accLt: `light-dark(${readableOn(c, "#ffffff", "#000000")},${readableOn(c, "#14181d", "#ffffff")})`};
 }
 function applyBrand() {
   const c = acct && acct.brandColor, rs = document.documentElement.style;
@@ -1506,8 +1506,8 @@ function logoColours(c) {
 }
 function brandPreview(c, logo) {
   const v = brandVars(c || DEFAULT_ACC), clash = c ? warnClash(c) : "";
-  return `<div class="bprev"><div class="bbar">${logo ? `<img src="${esc(logo)}" alt="" class="colog">` : `<span class="dia" style="background:${v.acc}"></span><b>RigLog</b>`}<span class="small" style="color:#aeb6bf">${esc(acct.companyName)}</span></div>
-    <div class="btabs"><span style="color:${v.accLt};border-color:${v.acc}">Today</span><span>Equipment</span><span>Work</span></div>
+  return `<div class="bprev"><div class="bbar">${logo ? `<img src="${esc(logo)}" alt="" class="colog">` : `<span class="dia" style="background:${v.acc}"></span><b>RigLog</b>`}<span class="small" style="color:#5b6570">${esc(acct.companyName)}</span></div>
+    <div class="btabs"><span style="color:${readableOn(v.acc, "#ffffff", "#000000")};border-color:${v.acc};font-weight:600">Today</span><span>Equipment</span><span>Work</span></div>
     <div style="padding:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="btn" style="background:${v.acc};color:${v.accInk};border-color:${v.acc};pointer-events:none">Raise permit</span>
     <span class="pill r">Overdue</span><span class="pill a">Due soon</span><span class="pill g">OK</span></div></div>
     <p class="small mut">Overdue, due soon and OK keep their usual colours so warnings always look the same.</p>${clash ? `<p class="small" style="color:var(--amb)">${esc(clash)}</p>` : ""}`;
@@ -1521,18 +1521,18 @@ function brandSheet(step) {
     ${b.logo ? `<p><img src="${esc(b.logo)}" alt="Company logo" style="max-height:96px;max-width:220px;object-fit:contain;background:#fff;border-radius:8px;padding:6px;border:1px solid var(--line)"></p>` : ""}
     <div class="row"><button class="btn p" data-act="brLogo">${b.logo ? "Change logo" : "Add company logo"}</button>${b.logo ? `<button class="btn" data-act="brNoLogo">Remove logo</button><button class="btn" data-act="brNext">Next: colour</button>` : `<button class="btn" data-act="brNext">Not now</button>`}</div>
     <p class="small mut">PNG with a see-through background looks best. Only you, the owner, can change this.</p><p class="small" id="brMsg"></p>`);
-  // colour step: suggest the main colour from the logo, or ask about keeping safety yellow
+  // colour step: suggest the main colour from the logo, or ask about keeping the standard blue
   const sug = b.colours[0] || "";
   if (!b.color && sug) b.color = sug;
   const cur = b.color || DEFAULT_ACC, isDefault = !b.color;
   const q = sug && b.color === sug ? `We picked this colour from your logo. Would you like to keep this colour for ${co}?`
-          : isDefault ? (b.logo && !sug ? `Your logo has no strong colour, so RigLog is using safety yellow. Would you like to keep safety yellow for ${co}, or choose your company colour?` : `RigLog uses safety yellow. Would you like to keep it for ${co}, or choose your company colour?`)
+          : isDefault ? (b.logo && !sug ? `Your logo has no strong colour, so RigLog is using its standard blue. Would you like to keep it for ${co}, or choose your company colour?` : `RigLog uses a standard blue. Would you like to keep it for ${co}, or choose your company colour?`)
           : `Would you like to keep this colour for ${co}?`;
-  const chips = [...new Set([...b.colours, DEFAULT_ACC])];
+  const chips = [...new Set([...b.colours, DEFAULT_ACC, SAFETY_YELLOW])];
   open(head("Company colour") + `<p>${q}</p>${brandPreview(b.color, b.logo)}
-    <div class="row" style="margin:10px 0;align-items:center">${chips.map(c => `<button class="swatch big ${c.toLowerCase() === cur.toLowerCase() ? "on" : ""}" data-act="brPick" data-c="${esc(c)}" style="background:${esc(c)}" aria-label="${c === DEFAULT_ACC ? "Safety yellow" : "Colour " + esc(c)}"></button>`).join("")}
+    <div class="row" style="margin:10px 0;align-items:center">${chips.map(c => `<button class="swatch big ${c.toLowerCase() === cur.toLowerCase() ? "on" : ""}" data-act="brPick" data-c="${esc(c)}" style="background:${esc(c)}" aria-label="${c === DEFAULT_ACC ? "Standard blue" : c === SAFETY_YELLOW ? "Safety yellow" : "Colour " + esc(c)}" title="${c === DEFAULT_ACC ? "Standard blue" : c === SAFETY_YELLOW ? "Safety yellow" : esc(c)}"></button>`).join("")}
     <label class="small" style="display:flex;align-items:center;gap:6px">Other <input type="color" id="brOther" value="${esc(cur)}" style="width:44px;height:36px;padding:0;border:0;background:none"></label></div>
-    <div class="row"><button class="btn p" data-act="brSave" style="background:${brandVars(cur).acc};color:${brandVars(cur).accInk};border-color:${brandVars(cur).acc}">Keep this colour</button>${isDefault ? "" : `<button class="btn" data-act="brDefault">Keep safety yellow instead</button>`}<button class="btn" data-act="brBack">Back</button></div><p class="small" id="brMsg"></p>`);
+    <div class="row"><button class="btn p" data-act="brSave" style="background:${brandVars(cur).acc};color:${brandVars(cur).accInk};border-color:${brandVars(cur).acc}">Keep this colour</button>${isDefault ? "" : `<button class="btn" data-act="brDefault">Keep the standard blue instead</button>`}<button class="btn" data-act="brBack">Back</button></div><p class="small" id="brMsg"></p>`);
 }
 async function brandSave() {
   const b = brandDraft, msg = t => { const m = $("#brMsg"); if (m) m.textContent = t; };

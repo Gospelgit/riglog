@@ -56,7 +56,7 @@ begin
     || '<p style="font-size:13px;color:#5b6570;margin:0 0 4px">' || esc_html(co) || '</p>'
     || '<h2 style="margin:0 0 12px;font-size:20px">' || esc_html(p_line) || '</h2>'
     || '<p style="font-size:15px;line-height:1.5">' || esc_html(p_detail) || '</p>'
-    || '<p style="margin:22px 0"><a href="' || link || '" style="background:#EF9F27;color:#412402;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold">Open in RigLog to approve or decline</a></p>'
+    || '<p style="margin:22px 0"><a href="' || link || '" style="background:#185FA5;color:#FFFFFF;padding:12px 20px;border-radius:5px;text-decoration:none;font-weight:bold">Open in RigLog to approve or decline</a></p>'
     || '<p style="font-size:12px;color:#5b6570">If someone else has already handled it, the link will say so. You get this email because you can approve requests in '
     || esc_html(co) || '.</p></div>';
   begin select decrypted_secret into key from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
