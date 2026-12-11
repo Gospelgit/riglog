@@ -13,7 +13,7 @@ def page(b):
     pg=b.new_context(viewport={"width":400,"height":860}).new_page(); pg.on("pageerror",lambda e: errs.append(str(e))); pg.route("**/*",route)
     pg.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); return pg
 def pull(pg): STORE.clear(); STORE.update(pg.evaluate("window.__SB"))
-def fresh(pg): pg.add_init_script("window.__SB="+json.dumps(STORE)); pg.reload(); pg.wait_for_timeout(900)
+def fresh(pg): pg.add_init_script("window.__SB="+json.dumps(STORE)); pg.reload(); pg.wait_for_timeout(900); pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
 def signup(pg, email, name, code=None):
     pg.goto(U); pg.wait_for_timeout(500); pg.click("[data-act=auMode]"); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(400)
     if code: pg.fill("#coCode",code); pg.fill("#coMe",name); pg.click("[data-act=coJoin]")
