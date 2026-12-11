@@ -19,7 +19,7 @@ def signup(pg, email):
 h=lambda pg: pg.inner_text("main")[:30].replace("\n"," ")
 with sync_playwright() as p:
     b=p.chromium.launch()
-    G=page(b); signup(G,"me@gmail.com"); G.fill("#coName","Xco"); G.fill("#coMe2","Me"); G.click("[data-act=coCreate]"); G.wait_for_timeout(900); G.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); G.wait_for_timeout(300); print("gmail create:", G.inner_text("#auMsg2")[:60])
+    G=page(b); signup(G,"me@gmail.com"); G.fill("#coName","Xco"); G.fill("#coMe2","Me"); G.click("[data-act=coCreate]"); G.wait_for_timeout(900); G.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); G.wait_for_timeout(300); print("gmail create (pilot, allowed):", "Which team" in G.inner_text("#view"))
     O=page(b); signup(O,"ceo@obidrill.com"); O.fill("#coName","Obi"); O.fill("#coMe2","CEO"); O.click("[data-act=coCreate]"); O.wait_for_timeout(900); O.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); O.wait_for_timeout(800); O.click("[data-act=ownerNoTeam]"); O.wait_for_timeout(300); pull(O)
     code=STORE["companies"][0]["join_code"]
     H=page(b); signup(H,"hr@obidrill.com"); H.fill("#coCode",code); H.fill("#coMe","Hauwa HR"); H.click("[data-act=coJoin]"); H.wait_for_timeout(600); H.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); H.wait_for_timeout(700); H.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); H.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); H.wait_for_timeout(600); H.wait_for_timeout(900); print("HR before admin:", h(H)); pull(H)

@@ -72,8 +72,8 @@
     from: q,
     async rpc(fn, a) {
       if (offline()) throw new TypeError("Failed to fetch");
-      if (fn === "create_company") { const dom = (session.user.email.split("@")[1] || "").toLowerCase(); if (["gmail.com","yahoo.com","outlook.com","hotmail.com","icloud.com"].includes(dom)) return err("use your company email to create a company"); }
-      if (fn === "create_company") { const c = {id: crypto.randomUUID(), name: a.p_name, join_code: Math.random().toString(16).slice(2, 10).toUpperCase(), email_domain: session.user.email.split("@")[1].toLowerCase(), join_policy: "approve_personal", extra_domains: []}; store.companies.push(c); store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Owner"}); return ok(c); }
+      if (fn === "create_company") { const dom = (session.user.email.split("@")[1] || "").toLowerCase(); if (window.__oldCreateRule && ["gmail.com","yahoo.com","outlook.com","hotmail.com","icloud.com"].includes(dom)) return err("use your company email to create a company"); }
+      if (fn === "create_company") { const c = {id: crypto.randomUUID(), name: a.p_name, join_code: Math.random().toString(16).slice(2, 10).toUpperCase(), email_domain: /^(gmail|yahoo|hotmail|outlook)\./.test(session.user.email.split("@")[1]) ? null : session.user.email.split("@")[1].toLowerCase(), join_policy: "approve_personal", extra_domains: []}; store.companies.push(c); store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Owner"}); return ok(c); }
       const staffOf = c => { const d = (session.user.email.split("@")[1] || "").toLowerCase(); return d === c.email_domain || (c.extra_domains || []).includes(d); };
       if (fn === "company_by_code") { const c = store.companies.find(c => c.join_code === a.p_code.trim().toUpperCase()); if (!c) return err("join code not found"); return ok([{name: c.name, domain: c.email_domain, staff: staffOf(c), allowed: staffOf(c) || c.join_policy !== "company_only"}]); }
       if (fn === "join_company") { const c = store.companies.find(c => c.join_code === a.p_code.trim().toUpperCase()); if (!c) return err("join code not found");

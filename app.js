@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "10 Dec 2026 (sign-in fallback)";
+const APP_VERSION = "11 Dec 2026 (pilot: any email)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -369,7 +369,7 @@ async function authAction(kind) {
       if (kind === "create" && val("coName").length < 2) return say("Enter your company name.");
       if (kind === "join" && !val("coCode")) return say("Enter the join code.");
       say("Working…");
-      if (kind === "create" && freeEmail(acct && acct.email)) return say("Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code.");
+      // Pilot: any email can create a company (personal-email creators get no company domain).
       if (kind === "join" && !joinConfirmed) {
         const pk = await withTimeout(sb.rpc("company_by_code", {p_code: val("coCode")}));
         if (pk.error && !/function|schema cache|could not find/i.test(pk.error.message)) return say(pk.error.message.includes("join code") ? "That join code was not found." : pk.error.message);
@@ -384,7 +384,7 @@ async function authAction(kind) {
       }
       const r = kind === "create" ? await sb.rpc("create_company", {p_name: val("coName"), p_member_name: name})
                                   : await sb.rpc("join_company", {p_code: val("coCode"), p_member_name: name});
-      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message.includes("company email only") ? r.error.message.replace(/^.*company email only: /, "").replace(/ accepts only/, " only accepts") + ". Sign in with your work email." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
+      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message.includes("use your company email") ? "The database still blocks personal emails. Run migration 016 in Supabase, then try again." : r.error.message.includes("company email only") ? r.error.message.replace(/^.*company email only: /, "").replace(/ accepts only/, " only accepts") + ". Sign in with your work email." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
     } else if (kind === "reset") {
       if (!email) return say("Enter your email first.");
       const {error} = await withTimeout(sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname})); return say(error ? authErr(error.message) : "Password reset email sent. Check your inbox.", !error);
@@ -413,7 +413,7 @@ function vAccount() {
     <div class="aumsg" id="auMsg" role="status" aria-live="polite"></div>
     ${up ? "" : `<button class="linkbtn" data-act="auReset">Forgot password?</button>`}</div>
     <div class="authswitch">${up ? `Already have an account? <button class="linkbtn" data-act="auMode">Sign in</button>` : `New to RigLog? <button class="btn wide" data-act="auMode">Create an account</button>`}</div>
-    ${up ? `<p class="small mut">To set up a new company, use your company email. You can join a company with any email. By creating an account you agree to the <a href="privacy.html" target="_blank" rel="noopener">privacy policy</a>.</p>` : ""}</div>`; }
+    ${up ? `<p class="small mut">By creating an account you agree to the <a href="privacy.html" target="_blank" rel="noopener">privacy policy</a>.</p>` : ""}</div>`; }
   return `<h2>Set up your company</h2><p class="small mut">Signed in as ${esc(acct.email)} · <a href="#" data-act="signOut">Sign out</a></p>
     ${acct.waiting ? `<div class="card" style="max-width:520px"><h3 style="margin-top:0">Waiting for approval</h3><p>You've asked to join <b>${esc(acct.waiting.company)}</b>. Because you used a personal email, an Owner or Admin there needs to approve you. You'll see the company's work as soon as they do.</p>
       <div class="row"><button class="btn p" data-act="waitCheck">Check again</button><button class="btn" data-act="signOut">Sign out</button></div><p class="small" id="waitMsg"></p></div>` : `<div class="grid g2">
@@ -421,7 +421,7 @@ function vAccount() {
     <div class="joinnote">With your work email (like name@yourcompany.com) you get straight in. With a personal email such as Gmail or Yahoo, the company approves you first.</div>
     <div class="f"><label for="coCode">Join code</label><input type="text" id="coCode" autocapitalize="characters"></div>
     <div class="f"><label for="coMe">Your name (used for sign-offs)</label><input type="text" id="coMe"></div><button class="btn p" data-act="coJoin">Join</button><div class="aumsg" id="auMsg1" role="status" aria-live="polite"></div></div>
-    <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company, using a company email (not Gmail or Yahoo). You become its owner.</p>
+    <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company. You become its owner.</p>
     <div class="f"><label for="coName">Company name</label><input type="text" id="coName"></div>
     <div class="f"><label for="coMe2">Your name (used for sign-offs)</label><input type="text" id="coMe2"></div><button class="btn p" data-act="coCreate">Create company</button>
     <div class="aumsg" id="auMsg2" role="status" aria-live="polite"></div></div></div>
@@ -628,7 +628,7 @@ function vMore() {
   <div class="scroll"><table><thead><tr><th>Member</th><th>Role</th><th>Team</th><th></th></tr></thead><tbody id="team"><tr><td colspan="4" class="small mut">${online() ? "Loading…" : "Team list needs signal"}</td></tr></tbody></table></div>
   ${dbBehind && isAdmin() ? `<div class="aumsg on" style="margin-top:12px">The database needs an update before some features work. Run the newest migration files in the Supabase SQL Editor, in order.</div>` : ""}
   ${acct.role === "Owner" ? `<details style="margin-top:12px" id="joinRules"><summary class="small"><b>Who can join</b> · ${acct.joinPolicy === "company_only" ? "company email only" : "personal emails need approval"}</summary>
-    <p class="small mut">Company emails: <b>@${esc(acct.emailDomain || "your domain")}</b>${(acct.extraDomains || []).map(d => `, <b>@${esc(d)}</b>`).join("")}. These join straight in.</p>
+    <p class="small mut">${acct.emailDomain || (acct.extraDomains || []).length ? `Company emails: ${[acct.emailDomain, ...(acct.extraDomains || [])].filter(Boolean).map(d => `<b>@${esc(d)}</b>`).join(", ")}. These join straight in.` : "No company email domain yet, so everyone who joins waits for approval. Add your company's domain below (like yourcompany.com) to let staff straight in."}</p>
     <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="jpol" value="approve_personal" ${acct.joinPolicy !== "company_only" ? "checked" : ""}> <span><b>Personal emails need approval.</b> Gmail, Yahoo and others can ask to join; an Owner or Admin approves them.</span></label>
     <label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="jpol" value="company_only" ${acct.joinPolicy === "company_only" ? "checked" : ""}> <span><b>Company email only.</b> Personal emails can't join. People already in stay.</span></label>
     <div class="f"><label for="xDomains">Other company email domains (optional, separate with commas)</label><input type="text" id="xDomains" placeholder="e.g. bluegroup.com" value="${esc((acct.extraDomains || []).join(", "))}" autocapitalize="none"></div>
