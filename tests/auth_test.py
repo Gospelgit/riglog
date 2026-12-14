@@ -28,6 +28,6 @@ with sync_playwright() as p:
     print("slow network:", msg(pg), "| button disabled:", pg.is_disabled("[data-act=auSignin]")); pg.screenshot(path="/tmp/auth_wait.png")
     pg.evaluate("window.__hang=false"); pg.wait_for_timeout(25500); print("after 25 s:", msg(pg), "| button enabled again:", pg.is_enabled("[data-act=auSignin]"))
     pg.fill("#auEmail","boss@bluedrill.ng"); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auSignin]"); pg.wait_for_timeout(800); print("sign in ok:", pg.inner_text("#view h2"))
-    pg.fill("#coMe2","Ada"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(300); print("create no name:", pg.inner_text("#auMsg2"))
+    pg.fill("#coMe2","Ada Okon"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(300); print("create no name:", pg.inner_text("#auMsg2"))
     b.close()
 srv.terminate(); print("ERRORS:", errs)

@@ -16,8 +16,8 @@ def pull(pg): STORE.clear(); STORE.update(pg.evaluate("window.__SB"))
 def push(pg): pg.evaluate("s=>{const t=window.__SB;Object.keys(t).forEach(k=>delete t[k]);Object.assign(t,s)}", STORE)
 def signup(pg, email, name, code=None):
     pg.goto(U); pg.wait_for_timeout(500); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auMode]"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(300)
-    if code: pg.fill("#coCode",code); pg.fill("#coMe",name); pg.click("[data-act=coJoin]"); pg.wait_for_timeout(600); pg.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); pg.wait_for_timeout(700); pg.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); pg.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); pg.wait_for_timeout(600)
-    else: pg.fill("#coName","Obi Svc"); pg.fill("#coMe2",name); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900); pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
+    if code: pg.fill("#coCode",code); pg.fill("#coMe", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coJoin]"); pg.wait_for_timeout(600); pg.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); pg.wait_for_timeout(700); pg.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); pg.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); pg.wait_for_timeout(600)
+    else: pg.fill("#coName","Obi Svc"); pg.fill("#coMe2", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900); pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
     pg.wait_for_timeout(900)
 with sync_playwright() as p:
     b=p.chromium.launch()
@@ -35,7 +35,7 @@ with sync_playwright() as p:
     # work order with video + comment tagging Emeka, assigned to Emeka
     L.click("#panel [data-act=close]"); L.goto(U+"#work"); L.wait_for_timeout(300); L.click("[data-act=newWO]"); L.wait_for_timeout(300)
     print("assignee options:", L.eval_on_selector("#w_asg","s=>[...s.options].map(o=>o.text)"))
-    L.select_option("#w_eq", index=1); L.fill("#w_desc","Change fluid end valves on MP-01"); L.select_option("#w_asg", label="Emeka · Drilling"); L.click("[data-act=saveWO]"); L.wait_for_timeout(300)
+    L.select_option("#w_eq", index=1); L.fill("#w_desc","Change fluid end valves on MP-01"); L.select_option("#w_asg", label="Emeka Okon · Drilling"); L.click("[data-act=saveWO]"); L.wait_for_timeout(300)
     L.locator("[data-wo]").first.click(); L.wait_for_timeout(300)
     with L.expect_file_chooser() as fc: L.click("#panel [data-act=addMedia][data-kind=workorders]")
     fc.value.set_files("/tmp/test_clip.mp4"); L.wait_for_timeout(1500); print("wo video thumbs:", L.locator("#panel [data-mview] video").count())

@@ -16,8 +16,8 @@ def pull(pg): STORE.clear(); STORE.update(pg.evaluate("window.__SB"))
 def fresh(pg): pg.add_init_script("window.__SB="+json.dumps(STORE)); pg.reload(); pg.wait_for_timeout(900); pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
 def signup(pg, email, name, code=None):
     pg.goto(U); pg.wait_for_timeout(500); pg.click("[data-act=auMode]"); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(400)
-    if code: pg.fill("#coCode",code); pg.fill("#coMe",name); pg.click("[data-act=coJoin]")
-    else: pg.fill("#coName","Blue Drilling"); pg.fill("#coMe2",name); pg.click("[data-act=coCreate]")
+    if code: pg.fill("#coCode",code); pg.fill("#coMe", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coJoin]")
+    else: pg.fill("#coName","Blue Drilling"); pg.fill("#coMe2", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coCreate]")
     pg.wait_for_timeout(900)
 msg1=lambda pg: pg.inner_text("#auMsg1") if pg.locator("#auMsg1.on").count() else "(none)"
 with sync_playwright() as p:
@@ -32,7 +32,7 @@ with sync_playwright() as p:
     fresh(O); O.evaluate("location.hash='#dashboard'"); O.wait_for_timeout(900)
     print("owner sees:", O.inner_text("#waitBox").replace("\n"," / ")[:160]); O.screenshot(path="/tmp/ja_owner.png")
     fresh(S); S.wait_for_timeout(300); print("staff sees waiting card:", S.locator("#waitBox .card").count())
-    kid=[m for m in STORE["members"] if m["name"]=="Kunle"][0]["user_id"]
+    kid=[m for m in STORE["members"] if m["name"]=="Kunle Okon"][0]["user_id"]
     O.goto(U+"?approve=member."+kid); O.wait_for_timeout(1500); print("email link (waiting):", O.locator(".aumsg.on").first.inner_text(), "| url cleaned:", "approve" not in O.url, "| flashed box:", O.locator("#waitBox .card").count())
     O.screenshot(path="/tmp/link_waiting.png")
     O.click("#waitBox [data-act=wApprove]"); O.wait_for_timeout(600); print("after approve:", O.inner_text("#toast"), "| box empty:", O.inner_text("#waitBox")=="")

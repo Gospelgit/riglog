@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "14 Dec 2026 (work orders need a safety-approved permit)";
+const APP_VERSION = "14 Dec 2026 (full names and initials)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -28,6 +28,12 @@ const deptName = id => (S.departments[id] || {}).name || "";
 const myTeam = () => (acct && acct.team) || "";
 let pickOpen = false, pickTeamId = "", openHandover = false;   // team picker opened from More to change team; team chosen to join
 const isAdmin = () => !!acct && ["Owner", "Admin"].includes(acct.role);
+// Names: first and last name, unique in the company (Gospel, 14 Dec). Profile shows initials.
+const cleanName = n => { const c = (n || "").trim().replace(/\s+/g, " "); return c && c === c.toLowerCase() ? c.replace(/(^|[ '-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : c; };   // "caleb memeh" becomes "Caleb Memeh"
+const nameProblem = n => /^\S{2,}( \S+)* \S{2,}$/.test(cleanName(n)) ? "" : "Enter your first and last name, like Caleb Memeh.";
+const initials = n => { const w = cleanName(n).split(" ").filter(Boolean); return ((w[0] || "?")[0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase(); };
+const avatar = (n, big) => `<span class="av${big ? " big" : ""}" aria-hidden="true">${esc(initials(n))}</span>`;
+const nameErr = m => /name taken/i.test(m) ? m.replace(/^.*name taken: /i, "").replace(/^someone/, "Someone") + ". Add a middle name or initial so people can tell you apart." : /full name needed/i.test(m) ? "Enter your first and last name, like Caleb Memeh." : "";
 // Safety people (approve permits): anyone in the HSE team, plus anyone with the HSE Officer role (Gospel, 14 Dec).
 const isSafetyTeam = t => /\b(hse|hsse|qhse|safety)\b/i.test(deptName(t || "") || t || "");
 const isSafety = () => !sb || !acct || !acct.userId || acct.role === "HSE Officer" || isSafetyTeam(acct.team);
@@ -374,7 +380,8 @@ async function authAction(kind) {
       if (data && data.user && Array.isArray(data.user.identities) && !data.user.identities.length) return say("That email already has an account. Tap Sign in below.");
       if (!data.session) return say("Check your email and tap the confirmation link, then sign in here.");
     } else if (kind === "create" || kind === "join") {
-      const name = val(kind === "create" ? "coMe2" : "coMe"); if (!name) return say("Enter your name. It goes on your sign-offs.");
+      const name = cleanName(val(kind === "create" ? "coMe2" : "coMe")); if (!name) return say("Enter your full name. It goes on your sign-offs.");
+      if (nameProblem(name)) return say(nameProblem(name));
       if (kind === "create" && val("coName").length < 2) return say("Enter your company name.");
       if (kind === "join" && !val("coCode")) return say("Enter the join code.");
       say("Working…");
@@ -393,7 +400,7 @@ async function authAction(kind) {
       }
       const r = kind === "create" ? await sb.rpc("create_company", {p_name: val("coName"), p_member_name: name})
                                   : await sb.rpc("join_company", {p_code: val("coCode"), p_member_name: name});
-      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : r.error.message.includes("use your company email") ? "The database still blocks personal emails. Run migration 016 in Supabase, then try again." : r.error.message.includes("company email only") ? r.error.message.replace(/^.*company email only: /, "").replace(/ accepts only/, " only accepts") + ". Sign in with your work email." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
+      if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : nameErr(r.error.message) ? nameErr(r.error.message) : r.error.message.includes("use your company email") ? "The database still blocks personal emails. Run migration 016 in Supabase, then try again." : r.error.message.includes("company email only") ? r.error.message.replace(/^.*company email only: /, "").replace(/ accepts only/, " only accepts") + ". Sign in with your work email." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
     } else if (kind === "reset") {
       if (!email) return say("Enter your email first.");
       const {error} = await withTimeout(sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname})); return say(error ? authErr(error.message) : "Password reset email sent. Check your inbox.", !error);
@@ -429,10 +436,10 @@ function vAccount() {
     <div class="card"><h3 style="margin-top:0">Join your company</h3><p class="small mut">Ask your supervisor for the 8-character join code.</p>
     <div class="joinnote">With your work email (like name@yourcompany.com) you get straight in. With a personal email such as Gmail or Yahoo, the company approves you first.</div>
     <div class="f"><label for="coCode">Join code</label><input type="text" id="coCode" autocapitalize="characters"></div>
-    <div class="f"><label for="coMe">Your name (used for sign-offs)</label><input type="text" id="coMe"></div><button class="btn p" data-act="coJoin">Join</button><div class="aumsg" id="auMsg1" role="status" aria-live="polite"></div></div>
+    <div class="f"><label for="coMe">Your full name * (first and last, used for sign-offs)</label><input type="text" id="coMe" placeholder="e.g. Caleb Memeh" autocomplete="name"></div><button class="btn p" data-act="coJoin">Join</button><div class="aumsg" id="auMsg1" role="status" aria-live="polite"></div></div>
     <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company. You become its owner.</p>
     <div class="f"><label for="coName">Company name</label><input type="text" id="coName"></div>
-    <div class="f"><label for="coMe2">Your name (used for sign-offs)</label><input type="text" id="coMe2"></div><button class="btn p" data-act="coCreate">Create company</button>
+    <div class="f"><label for="coMe2">Your full name * (first and last, used for sign-offs)</label><input type="text" id="coMe2" placeholder="e.g. Caleb Memeh" autocomplete="name"></div><button class="btn p" data-act="coCreate">Create company</button>
     <div class="aumsg" id="auMsg2" role="status" aria-live="polite"></div></div></div>
     <p class="small" id="auMsg" role="status" style="margin-top:10px;color:var(--red,#b42318)"></p>`}`;
 }
@@ -445,7 +452,7 @@ async function vTeamLoad() {
   const canManage = m => m.user_id !== acct.userId && m.role !== "Owner" && (owner || m.role !== "Admin");
   const roleOpts = owner ? ["Admin"].concat(ROLES) : ROLES;
   box.innerHTML = data.map(m => { const other = m.user_id !== acct.userId, mg = adm && canManage(m);
-    return `<tr><td>${esc(m.name || "(no name)")}${other ? "" : " (you)"}</td><td>${mg ? `<select data-role="${esc(m.user_id)}">${roleOpts.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
+    return `<tr><td>${avatar(m.name)} ${esc(m.name || "(no name)")}${other ? "" : " (you)"}</td><td>${mg ? `<select data-role="${esc(m.user_id)}">${roleOpts.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
     <td>${adm && (mg || !other) ? `<select data-mteam="${esc(m.user_id)}" aria-label="Team"><option value="">No team</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === m.team ? "selected" : ""}>${esc(d.name)}${d.id === m.team && m.team_lead ? " (lead)" : ""}</option>`).join("")}</select>
       ${m.team && !m.team_lead ? `<button class="btn s" data-act="mkLead" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Make lead</button>` : ""}` : esc((S.departments[m.team] || {}).name || "")}${m.team_lead && !(adm && (mg || !other)) ? " (lead)" : ""}</td>
     <td>${mg ? `<button class="btn s d" data-act="rmMember" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Remove</button>` : ""}</td></tr>`; }).join("");
@@ -583,9 +590,9 @@ function vDash() {
   const activePTW = list("ptws").filter(p => ["Approved", "Active"].includes(p.status)).length;
   const urgent = ps.filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].sort - b[1].sort).slice(0, 12);
   const toSign = list("records").filter(r => r.status !== "Verified").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-  if (!list("equipment").length) return `${linkBanner()}${logoNudge()}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
+  if (!list("equipment").length) return `${linkBanner()}${nameNudge()}${logoNudge()}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
   const inbox = myInbox();
-  return `${linkBanner()}${logoNudge()}${inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : ""}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
+  return `${linkBanner()}${nameNudge()}${logoNudge()}${inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : ""}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
   <div class="grid g4" style="margin-bottom:18px"><a class="stat r" href="#schedule"><b>${n("r")}</b><span>Overdue</span></a><a class="stat a" href="#schedule"><b>${n("a")}</b><span>Due soon</span></a>
   <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
   <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
@@ -648,7 +655,7 @@ function vMore() {
     <details style="margin-top:8px"><summary class="small"><b>Delete company</b></summary><p class="small mut">Deletes the company with all its equipment, records, permits and members, for everyone. This cannot be undone. Export to Excel first if you need a copy.</p>
     <div class="row"><input type="text" id="delCoName" placeholder="Type the company name" style="flex:1"><button class="btn d" data-act="delCompany">Delete company</button></div></details>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn" data-act="signOut">Sign out</button><button class="btn" data-act="leaveCo">Leave company</button><button class="btn d" data-act="delAccount">Delete my account</button></div></div>` : ""}
-  <div class="card"><h3 style="margin-top:0">You</h3><div class="f"><label for="meName">Your name (used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}"></div>
+  <div class="card"><h3 style="margin-top:0;display:flex;align-items:center;gap:10px">${avatar(me.name, true)}<span>${esc(me.name || "You")}</span></h3><div class="f"><label for="meName">Your full name * (first and last, used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}" placeholder="e.g. Caleb Memeh" autocomplete="name"></div>
   ${sb && acct ? `<div class="f"><label>My team</label><div class="row" style="align-items:center"><b>${esc((S.departments[myTeam()] || {}).name || "No team")}</b>${acct.teamLead ? ' <span class="pill b">lead</span>' : ""}<button class="btn s" data-act="changeTeam">Change team</button></div>
     ${acct.teamLead || (isAdmin() && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}
     ${acct.teamLead ? `<details ${openHandover ? "open" : ""} id="handoverBox"><summary class="small"><b>Hand over team lead</b></summary><p class="small mut">A team always has a lead. Choose who takes over; you stay in the team as a member.</p>
@@ -909,9 +916,19 @@ document.addEventListener("click", async e => {
       close(); return askApproval("remove_team", id, deptName(id), () => removeDept(id)); }
     case "newWO": return woForm(null);
     case "newPTW": return ptwForm(null, t.dataset.eq);
-    case "saveMe": me = {name: val("meName"), role: val("meRole")}; if ($("#siteIn")) { site = val("siteIn"); lsSet("site", site); } lsSet("me", me);
-      if (sb && acct && acct.companyId && online()) { sb.from("members").update({name: me.name}).eq("company_id", acct.companyId).eq("user_id", acct.userId).then(() => {}); acct.name = me.name; lsSet("acct", acct); }
-      toast("Saved"); return render();
+    case "saveMe": { const nm = cleanName(val("meName"));
+      if (sb && acct && acct.companyId) {
+        if (nameProblem(nm)) return toast(nameProblem(nm));
+        if (people.some(p => p.user_id !== acct.userId && cleanName(p.name).toLowerCase() === nm.toLowerCase())) return toast(`Someone in ${acct.companyName} is already called ${nm}. Add a middle name or initial so people can tell you apart.`);
+        if (nm !== acct.name) {
+          if (!online()) return toast("Changing your name needs signal");
+          const r = await sb.from("members").update({name: nm}).eq("company_id", acct.companyId).eq("user_id", acct.userId);
+          if (r.error) return toast(nameErr(r.error.message) || r.error.message);
+          acct.name = nm; lsSet("acct", acct); loadPeople();
+        }
+      }
+      me = {name: nm, role: val("meRole")}; if ($("#siteIn")) { site = val("siteIn"); lsSet("site", site); } lsSet("me", me);
+      toast("Saved"); return render(); }
     case "auSignin": return authAction("signin");
     case "auMode": authDraft.email = val("auEmail"); authDraft.pw = (document.getElementById("auPw") || {}).value || ""; authMode = authMode === "signup" ? "signin" : "signup"; render(); { const m = $("#auMsg"); if (m) m.className = "aumsg"; } return;
     case "auSignup": return authAction("signup");
@@ -1372,7 +1389,7 @@ const commentsOf = (kind, id) => list("comments").filter(c => c.parentKind === k
 const mentionHtml = t => esc(t).replace(/@([A-Za-z][\w.'-]*(?: [A-Z][\w.'-]*)?)/g, (m, n) => people.some(p => (p.name || "").toLowerCase() === n.toLowerCase()) ? `<b class="mention">@${n}</b>` : m);
 function commentBox(kind, id) {
   const cs = commentsOf(kind, id);
-  return `<h3>Comments</h3><div class="list">${cs.map(c => `<div class="item n" style="display:block"><div class="m"><b>${esc(c.by || "Someone")}</b> · ${esc(c.at)}</div><div style="white-space:pre-wrap;margin-top:4px">${mentionHtml(c.text)}</div>${mediaOf("comments", c.id).length ? mediaGrid("comments", c.id, false) : ""}</div>`).join("") || `<p class="small mut">No comments yet. Type @ to tag someone.</p>`}</div>
+  return `<h3>Comments</h3><div class="list">${cs.map(c => `<div class="item n" style="display:block"><div class="m">${avatar(c.by)} <b>${esc(c.by || "Someone")}</b> · ${esc(c.at)}</div><div style="white-space:pre-wrap;margin-top:4px">${mentionHtml(c.text)}</div>${mediaOf("comments", c.id).length ? mediaGrid("comments", c.id, false) : ""}</div>`).join("") || `<p class="small mut">No comments yet. Type @ to tag someone.</p>`}</div>
   <div class="f" style="position:relative;margin-top:10px"><label for="cmText">Add a comment</label><textarea id="cmText" placeholder="Type @ to tag someone" data-ckind="${esc(kind)}" data-cid="${esc(id)}"></textarea><div id="atList" class="atlist"></div></div>
   <div id="cmMedia">${mediaGrid("comments", pendingCommentId, true, teamOf(kind, id))}</div>
   <div class="row"><button class="btn p" data-act="postComment" data-kind="${esc(kind)}" data-id="${esc(id)}">Post comment</button></div>`;
@@ -1395,7 +1412,7 @@ document.addEventListener("input", e => {
   const ta = e.target, before = ta.value.slice(0, ta.selectionStart), m = before.match(/@([\w.'-]*)$/), box = $("#atList");
   if (!m) { box.innerHTML = ""; return; }
   const q = m[1].toLowerCase(), hits = people.filter(p => p.name && p.user_id !== (acct && acct.userId) && p.name.toLowerCase().includes(q)).slice(0, 6);
-  box.innerHTML = hits.map(p => `<button type="button" class="atpick" data-atname="${esc(p.name)}">${esc(p.name)}<span class="small mut"> ${esc(deptName(p.team) || p.role || "")}</span></button>`).join("");
+  box.innerHTML = hits.map(p => `<button type="button" class="atpick" data-atname="${esc(p.name)}">${avatar(p.name)} ${esc(p.name)}<span class="small mut"> ${esc(deptName(p.team) || p.role || "")}</span></button>`).join("");
 });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-atname]"); if (!b) return;
@@ -1532,9 +1549,14 @@ function brandVars(c) {
   return {acc: c, accInk: contrast(c, "#ffffff") >= contrast(c, "#1a1a1a") ? "#ffffff" : "#1a1a1a",
     accDk: `light-dark(${readableOn(c, "#ffffff", "#000000")},${readableOn(c, "#181c21", "#ffffff")})`, accLt: `light-dark(${readableOn(c, "#ffffff", "#000000")},${readableOn(c, "#14181d", "#ffffff")})`};
 }
+const nameNudge = () => sb && acct && acct.companyId && nameProblem(me.name || acct.name) ? `<div class="card" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:200px"><b>Add your full name</b><div class="small mut">RigLog now uses first and last names (like Caleb Memeh) so two people never share a name on sign-offs.</div></div><a class="btn p" href="#more">Update name</a></div>` : "";
 const logoNudge = () => sb && acct && acct.role === "Owner" && acct.companyId && !acct.logo ? `<div class="card" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:200px"><b>Add your company logo</b><div class="small mut">It shows at the top of RigLog for everyone in ${esc(acct.companyName)}.</div></div><button class="btn p" data-act="brand">Add logo</button></div>` : "";
 // Colour: every company uses the standard blue (Gospel, 11 Dec). Only the logo is the company's own.
-function applyBrand() {
+function applyMe() {
+  const el = $("#meAv"); if (!el) return; const n = (acct && acct.userId) ? (me.name || acct.name || "") : "";
+  el.hidden = !n; el.textContent = initials(n); el.title = n;
+}
+function applyBrand() { applyMe();
   const lg = document.querySelector(".top .logo"), want = acct && acct.logo ? acct.logo : "";
   if (lg && lg.dataset.logo !== want) { lg.dataset.logo = want; lg.innerHTML = want ? `<img src="${esc(want)}" alt="${esc(acct.companyName || "Company")} logo" class="colog">` : "<i></i>RigLog"; }
 }

@@ -52,7 +52,7 @@ with sync_playwright() as p:
     # --- Device B: technician joins with code, sees data
     cb,B=newpage(b); B.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); B.goto(U); B.wait_for_timeout(600)
     B.fill("#auEmail","tech@co.ng"); B.fill("#auPw","longpassword2"); B.click("[data-act=auMode]"); B.click("[data-act=auSignup]"); B.wait_for_timeout(400)
-    B.fill("#coCode","WRONG123"); B.fill("#coMe","Emeka"); B.click("[data-act=coJoin]"); B.wait_for_timeout(600); B.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); B.wait_for_timeout(700); B.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); B.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); B.wait_for_timeout(600); B.wait_for_timeout(300); print("bad code:", B.inner_text("#auMsg"))
+    B.fill("#coCode","WRONG123"); B.fill("#coMe","Emeka Okon"); B.click("[data-act=coJoin]"); B.wait_for_timeout(600); B.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); B.wait_for_timeout(700); B.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); B.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); B.wait_for_timeout(600); B.wait_for_timeout(300); print("bad code:", B.inner_text("#auMsg"))
     B.fill("#coCode",code.lower()); B.click("[data-act=coJoin]"); B.wait_for_timeout(600); B.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); B.wait_for_timeout(700); B.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); B.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); B.wait_for_timeout(600); B.wait_for_timeout(1200)
     tcode=B.evaluate("window.__SB.team_codes[0].code"); B.click("[data-act=pickTeam]"); B.fill("#tmCode",tcode); B.click("[data-act=joinTeamCode]"); B.wait_for_timeout(800)
     nEqA=A.evaluate("Object.keys(window.__SB.records).length"); 
@@ -79,7 +79,7 @@ with sync_playwright() as p:
     # isolation: another company cannot see
     cc,C=newpage(b); C.add_init_script("window.__SB=window.__SB||"+json.dumps(STORE)); C.goto(U); C.wait_for_timeout(600)
     C.fill("#auEmail","other@x.ng"); C.fill("#auPw","longpassword3"); C.click("[data-act=auMode]"); C.click("[data-act=auSignup]"); C.wait_for_timeout(300)
-    C.fill("#coName","Other Co"); C.fill("#coMe2","Ola"); C.click("[data-act=coCreate]"); C.wait_for_timeout(900); C.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); C.wait_for_timeout(800); pick(C)
+    C.fill("#coName","Other Co"); C.fill("#coMe2","Ola Okon"); C.click("[data-act=coCreate]"); C.wait_for_timeout(900); C.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); C.wait_for_timeout(800); pick(C)
     print("C (other company) sees:", C.inner_text("main")[:40].replace("\n"," "))
     # sign out
     B.goto(U+"#more"); B.wait_for_timeout(400); B.on("dialog", lambda d: d.accept()); B.click("[data-act=signOut]"); B.wait_for_timeout(400); print("B signed out:", "Create an account" in main(B))

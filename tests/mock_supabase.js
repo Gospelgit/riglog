@@ -46,7 +46,10 @@
         return ok(JSON.parse(JSON.stringify(rows.slice(0, lim))));
       }
       if (table === "members") {
-        if (mode === "update") { store.members.filter(m => m.user_id === uid()).filter(m => f.every(fn => fn(m))).forEach(m => Object.assign(m, {name: payload.name})); return ok(null); }
+        if (mode === "update") { const mine = store.members.filter(m => m.user_id === uid()).filter(m => f.every(fn => fn(m)));
+          if (!window.__noNameRules) for (const m of mine) { const nm = (payload.name || "").trim().replace(/\s+/g, " "); if (!/^\S{2,}( \S+)* \S{2,}$/.test(nm)) return err("full name needed: enter your first and last name, like Caleb Memeh");
+            if (store.members.some(o => o.company_id === m.company_id && o.user_id !== uid() && (o.name || "").toLowerCase() === nm.toLowerCase())) return err("name taken: someone in this company is already called " + nm); }
+          mine.forEach(m => Object.assign(m, {name: (payload.name || "").trim().replace(/\s+/g, " ")})); return ok(null); }
         let rows = store.members.filter(m => isMember(m.company_id) || m.user_id === uid()).filter(r => f.every(fn => fn(r)));
         rows = rows.map(m => Object.assign({}, m, {companies: store.companies.find(c => c.id === m.company_id)}));
         return ok(JSON.parse(JSON.stringify(rows.slice(0, lim))));
@@ -72,6 +75,9 @@
     from: q,
     async rpc(fn, a) {
       if (offline()) throw new TypeError("Failed to fetch");
+      const nameBad = (cid, nm) => { nm = (nm || "").trim().replace(/\s+/g, " "); if (!/^\S{2,}( \S+)* \S{2,}$/.test(nm)) return "full name needed: enter your first and last name, like Caleb Memeh";
+        if (cid && store.members.some(m => m.company_id === cid && m.user_id !== uid() && (m.name || "").toLowerCase() === nm.toLowerCase())) return "name taken: someone in this company is already called " + nm; return ""; };
+      if ((fn === "create_company" || fn === "join_company") && !window.__noNameRules) { const cid = fn === "join_company" ? (store.companies.find(c => c.join_code === (a.p_code || "").trim().toUpperCase()) || {}).id : null; const e2 = nameBad(cid, a.p_member_name); if (e2) return err(e2); }
       if (fn === "create_company") { const dom = (session.user.email.split("@")[1] || "").toLowerCase(); if (window.__oldCreateRule && ["gmail.com","yahoo.com","outlook.com","hotmail.com","icloud.com"].includes(dom)) return err("use your company email to create a company"); }
       if (fn === "create_company") { const c = {id: crypto.randomUUID(), name: a.p_name, join_code: Math.random().toString(16).slice(2, 10).toUpperCase(), email_domain: /^(gmail|yahoo|hotmail|outlook)\./.test(session.user.email.split("@")[1]) ? null : session.user.email.split("@")[1].toLowerCase(), join_policy: "approve_personal", extra_domains: []}; store.companies.push(c); store.members.push({company_id: c.id, user_id: uid(), name: a.p_member_name, role: "Owner"}); return ok(c); }
       const staffOf = c => { const d = (session.user.email.split("@")[1] || "").toLowerCase(); return d === c.email_domain || (c.extra_domains || []).includes(d); };

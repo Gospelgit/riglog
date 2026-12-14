@@ -16,8 +16,8 @@ def pull(pg): STORE.clear(); STORE.update(pg.evaluate("window.__SB"))
 def fresh(pg): pg.add_init_script("window.__SB="+json.dumps(STORE)); pg.reload(); pg.wait_for_timeout(1000)
 def signup(pg, email, name, code=None):
     pg.goto(U); pg.wait_for_timeout(500); pg.click("[data-act=auMode]"); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(300)
-    if code: pg.fill("#coCode",code); pg.fill("#coMe",name); pg.click("[data-act=coJoin]")
-    else: pg.fill("#coName","Blue Drilling Ltd"); pg.fill("#coMe2",name); pg.click("[data-act=coCreate]")
+    if code: pg.fill("#coCode",code); pg.fill("#coMe", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coJoin]")
+    else: pg.fill("#coName","Blue Drilling Ltd"); pg.fill("#coMe2", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coCreate]")
     pg.wait_for_timeout(900)
 acc = "getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()"
 sheet = lambda pg: pg.locator("#panel").inner_text()[:90].replace("\n"," | ") if pg.locator("#sheet.on").count() else "NOT SHOWN"

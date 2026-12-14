@@ -18,7 +18,7 @@ with sync_playwright() as p:
         pg.goto(U); pg.wait_for_timeout(500)
         pg.click("[data-act=auMode]"); pg.fill("#auEmail","boss@blue.ng"); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(700)
         after_signup = pg.inner_text("#view h2")
-        pg.fill("#coName","Blue Drilling"); pg.fill("#coMe2","Ada"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900)
+        pg.fill("#coName","Blue Drilling"); pg.fill("#coMe2","Ada Okon"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900)
         pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
         created = pg.inner_text("#view")[:40].replace("\n"," ")
         # sign out and back in

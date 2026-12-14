@@ -49,6 +49,7 @@ button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
 .aumsg{display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--redBg);color:var(--red);font-size:15px}.aumsg.on{display:block}.aumsg.wait{background:var(--bluBg);color:var(--blu)}.aumsg.ok{background:var(--grnBg);color:var(--grn)}
 .joinnote{font-size:14px;background:var(--bluBg);color:var(--ink);border-radius:8px;padding:10px 12px;margin:0 0 12px;line-height:1.5}.aumsg.info{background:var(--bluBg);color:var(--ink)}
 .flash{outline:3px solid var(--acc);outline-offset:4px}
+.av{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:light-dark(#042C53,#8FC1F0);color:light-dark(#fff,#0f2236);font:600 11px "IBM Plex Sans",sans-serif;letter-spacing:.02em;vertical-align:middle;flex:none;text-decoration:none}.av.big{width:40px;height:40px;font-size:15px}.av.top{width:30px;height:30px;font-size:12px;margin-left:10px}
 .linkbtn{background:none;border:0;color:var(--accDk);font:inherit;text-decoration:underline;cursor:pointer;padding:8px 0;min-height:44px}.authswitch{margin:16px 0;text-align:center}.authswitch .btn.wide{margin-top:8px}
 .logo i{width:6px;height:22px;background:var(--acc);display:inline-block;border-radius:1px}
 .site{color:var(--mut);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -62,7 +63,7 @@ main{max-width:1180px;margin:0 auto;padding:20px max(4vw,14px) 96px}
 @media(max-width:700px){nav.tabs{position:fixed;bottom:0;left:0;right:0;z-index:20;border-bottom:0;border-top:1px solid var(--line);justify-content:space-between;padding:0 4px env(safe-area-inset-bottom)}
 nav.tabs a{flex:1;text-align:center;padding:12px 1px;font-size:12px;letter-spacing:-.2px;border-bottom:0;border-top:3px solid transparent}nav.tabs a.on{border-color:var(--acc)}h2{font-size:24px}}
 </style>
-<header class="top"><div class="logo"><i></i>RigLog</div><div class="site" id="siteName"></div><div class="sync loc" id="sync">Starting…</div></header>
+<header class="top"><div class="logo"><i></i>RigLog</div><div class="site" id="siteName"></div><div class="sync loc" id="sync">Starting…</div><a href="#more" class="av top" id="meAv" hidden aria-label="Your profile"></a></header>
 <nav class="tabs" id="tabs">
 <a href="#dashboard" data-v="dashboard">Today</a><a href="#drilling" data-v="drilling">Drilling</a><a href="#schedule" data-v="schedule">Schedule</a><a href="#equipment" data-v="equipment">Equipment</a><a href="#work" data-v="work">Work</a><a href="#permits" data-v="permits">Permits</a><a href="#more" data-v="more">More</a>
 </nav>

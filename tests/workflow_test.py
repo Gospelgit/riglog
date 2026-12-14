@@ -16,8 +16,8 @@ def pull(pg): STORE.clear(); STORE.update(pg.evaluate("window.__SB"))
 def push(pg): pg.evaluate("s=>{const t=window.__SB;Object.keys(t).forEach(k=>delete t[k]);Object.assign(t,s)}", STORE)
 def signup(pg, email, name, code=None):
     pg.goto(U); pg.wait_for_timeout(500); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auMode]"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(300)
-    if code: pg.fill("#coCode",code); pg.fill("#coMe",name); pg.click("[data-act=coJoin]"); pg.wait_for_timeout(600); pg.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); pg.wait_for_timeout(700); pg.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); pg.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); pg.wait_for_timeout(600)
-    else: pg.fill("#coName","Obi Svc"); pg.fill("#coMe2",name); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900); pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
+    if code: pg.fill("#coCode",code); pg.fill("#coMe", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coJoin]"); pg.wait_for_timeout(600); pg.evaluate("document.querySelector('[data-act=coJoinRequest]')?.click()"); pg.wait_for_timeout(700); pg.evaluate("window.__SB.members.forEach(m=>m.approved=true)"); pg.evaluate("document.querySelector('[data-act=waitCheck]')?.click()"); pg.wait_for_timeout(600)
+    else: pg.fill("#coName","Obi Svc"); pg.fill("#coMe2", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900); pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
     pg.wait_for_timeout(900)
 def sync(pg): push(pg); pg.evaluate("dispatchEvent(new Event('online'))"); pg.wait_for_timeout(1300)
 def wo_status(pg): return pg.evaluate("[...document.querySelectorAll('#w_st option')].map(o=>o.value)")
@@ -33,7 +33,7 @@ with sync_playwright() as p:
     # 2. supervisor creates and assigns a work order
     sync(L); L.evaluate("location.hash='#work'"); L.wait_for_timeout(400); L.click("[data-act=newWO]"); L.wait_for_timeout(300)
     print("2 new WO status options:", wo_status(L), "| permit note:", L.locator("#panel").inner_text().count("Raised automatically"))
-    L.select_option("#w_eq", index=1); L.fill("#w_desc","Change mud pump liner"); L.select_option("#w_asg", label="Emeka · Drilling") if L.locator("#w_asg option", has_text="Emeka").count() else None
+    L.select_option("#w_eq", index=1); L.fill("#w_desc","Change mud pump liner"); L.select_option("#w_asg", label="Emeka Okon · Drilling") if L.locator("#w_asg option", has_text="Emeka").count() else None
     L.click("[data-act=saveWO]"); L.wait_for_timeout(500); print("  toast:", L.inner_text("#toast"))
     pull(L); wo=[r for r in STORE["records"] if r["kind"]=="workorders"][0]["data"]; pt=[r for r in STORE["records"] if r["kind"]=="ptws"][0]["data"]
     print("  WO:", wo["no"], wo["status"], "| PTW:", pt["no"], pt["status"], "linked:", pt["woId"]==wo["id"])
