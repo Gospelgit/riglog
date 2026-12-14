@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "14 Dec 2026 (full names and initials)";
+const APP_VERSION = "14 Dec 2026 (flexible work and past jobs)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -94,6 +94,9 @@ const eqInDept = id => inDept(S.equipment[id]);
 const deptPicker = () => sitePicker() + (depts().length && canSeeAll() ? `<select id="deptSel" aria-label="Department" style="max-width:220px"><option value="all">All departments</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === effFilter() ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>` : (myTeam() && S.departments[myTeam()] ? `<span class="pill b">${esc(S.departments[myTeam()].name)}</span>` : ""));
 const ROLES = ["Technician", "Supervisor", "Rig Manager", "HSE Officer", "Company Man"];
 const CODES = [["S","Satisfactory"],["M","Monitor"],["D","Defect"],["CA","Corrective action"],["OOS","Out of service"],["NA","N/A"]];
+// What the result codes mean (Caleb asked for a legend, 14 Dec).
+const CODE_LEGEND = `<div class="legend small"><b>S</b> Satisfactory · <b>M</b> Monitor (OK for now, keep an eye on it) · <b>D</b> Defect found · <b>CA</b> Corrective action needed · <b>OOS</b> Out of service · <b>N/A</b> Not applicable</div>`;
+const WORK_TYPES = ["Preventive", "Corrective", "Breakdown", "Inspection", "Lubrication", "Servicing", "Repair", "Installation", "Calibration", "Certification", "Cleaning / housekeeping", "Rig move", "Training"];
 const EQ_STATUS = ["In service", "Standby", "Under maintenance", "Out of service", "Decommissioned"];
 const WO_STATUS = ["Waiting for permit", "Open", "In progress", "Awaiting parts", "Completed", "Verified", "Closed"];
 const PTW_STATUS = ["Requested", "Approved", "Active", "Suspended", "Closed", "Cancelled"];
@@ -472,7 +475,7 @@ document.addEventListener("change", async e => {
 addEventListener("online", () => { refreshAccount().then(() => { flush(); pull(); }); }); addEventListener("offline", setSync);
 
 // ---------- domain ----------
-const eqName = id => S.equipment[id] ? S.equipment[id].tag + " · " + S.equipment[id].name : "Unknown equipment";
+const eqName = id => !id ? "General task (no equipment)" : S.equipment[id] ? S.equipment[id].tag + " · " + S.equipment[id].name : "Unknown equipment";
 // Removed equipment is archived, not deleted: hidden from everyday lists, kept with its history for admins.
 const listAll = t => Object.values(S[t]);
 const list = t => t === "equipment" ? listAll(t).filter(e => !e.archived) : t === "plans" ? listAll(t).filter(p => !(S.equipment[p.equipmentId] || {}).archived) : listAll(t);
@@ -622,12 +625,15 @@ function vEquip() {
 }
 function vWork() {
   let ws = list("workorders").sort((a, b) => (b.no || "").localeCompare(a.no || ""));
-  if (query) ws = ws.filter(w => (w.no + w.description + eqName(w.equipmentId)).toLowerCase().includes(query.toLowerCase()));
+  if (query) { const q = query.toLowerCase(); ws = ws.filter(w => q.startsWith("#") ? (w.tags || []).some(t => ("#" + t).toLowerCase() === q) : (w.no + w.description + eqName(w.equipmentId) + w.type + (w.tags || []).join(" ") + (w.assignee || "")).toLowerCase().includes(q)); }
+  const DONE = ["Verified", "Closed"], past = ws.filter(w => DONE.includes(w.status)).sort((a, b) => (b.completed || b.date || "").localeCompare(a.completed || a.date || ""));
   const pc = p => p === "High" ? "r" : p === "Medium" ? "a" : "n";
-  const card = w => `<div class="wo" data-wo="${esc(w.id)}"><div class="row"><b>${esc(w.no)}</b><span class="sp"></span><span class="pill ${pc(w.priority)}">${esc(w.priority)}</span></div><div>${esc(w.description)}</div><div class="m small mut">${esc(eqName(w.equipmentId))}</div></div>`;
-  return `<h2>Work orders</h2><div class="row" style="margin-bottom:12px">${canAssignWork() ? `<button class="btn p" data-act="newWO">New work order</button>` : ""}<div class="seg"><button data-wm="board" class="${woMode === "board" ? "on" : ""}">Board</button><button data-wm="table" class="${woMode === "table" ? "on" : ""}">Table</button></div><input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:240px"></div>
-  ${woMode === "board" ? `<div class="board">${WO_STATUS.map(s => { const c = ws.filter(w => w.status === s); return `<div class="col"><h3>${esc(s)} <span class="mut">${c.length}</span></h3>${c.map(card).join("")}</div>`; }).join("")}</div>`
-  : `<div class="scroll"><table class="stack"><thead><tr><th>No.</th><th>Date</th><th>Equipment</th><th>Type</th><th>Description</th><th>Priority</th><th>Status</th><th>Result</th></tr></thead><tbody>${ws.map(w => `<tr data-wo="${esc(w.id)}" style="cursor:pointer"><td><b>${esc(w.no)}</b></td><td>${esc(fmtD(w.date))}</td><td>${esc(eqName(w.equipmentId))}</td><td>${esc(w.type)}</td><td>${esc(w.description)}</td><td>${esc(w.priority)}</td><td>${esc(w.status)}</td><td>${esc(w.result || "")}</td></tr>`).join("")}</tbody></table></div>`}`;
+  const card = w => `<div class="wo" data-wo="${esc(w.id)}"><div class="row"><b>${esc(w.no)}</b><span class="sp"></span><span class="pill ${pc(w.priority)}">${esc(w.priority)}</span></div><div>${esc(w.description)}</div><div class="m small mut">${esc(eqName(w.equipmentId))} · ${esc(w.type || "")}</div>${(w.tags || []).length ? `<div style="margin-top:4px">${tagPills(w)}</div>` : ""}</div>`;
+  return `<h2>Work orders</h2><div class="row" style="margin-bottom:12px">${canAssignWork() ? `<button class="btn p" data-act="newWO">New work order</button>` : ""}<div class="seg"><button data-wm="board" class="${woMode === "board" ? "on" : ""}">Board</button><button data-wm="table" class="${woMode === "table" ? "on" : ""}">Table</button><button data-wm="past" class="${woMode === "past" ? "on" : ""}">Past jobs</button></div><input type="search" id="q" placeholder="Search, or #tag" value="${esc(query)}" style="max-width:240px"></div>
+  ${allTags().length ? `<div class="small" style="margin:-4px 0 10px">Tags: ${allTags().map(t => `<span class="pill n tag" data-tag="${esc(t)}">#${esc(t)}</span>`).join(" ")}${query.startsWith("#") ? ` <a class="linkbtn" data-tag="">Clear</a>` : ""}</div>` : ""}
+  ${woMode === "past" ? (past.length ? `<div class="scroll"><table class="stack"><thead><tr><th>No.</th><th>Finished</th><th>Equipment</th><th>Type</th><th>Description</th><th>Done by</th><th>Signed off</th><th>Result</th></tr></thead><tbody>${past.map(w => `<tr data-wo="${esc(w.id)}" style="cursor:pointer"><td><b>${esc(w.no)}</b></td><td>${esc(fmtD(w.completed || w.date))}</td><td>${esc(eqName(w.equipmentId))}</td><td>${esc(w.type)}</td><td>${esc(w.description)} ${tagPills(w)}</td><td>${esc(w.assignee || "")}</td><td>${esc(w.signoff ? w.signoff.name : "")}</td><td>${esc(w.result || "")}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No finished jobs yet. Jobs show here once they are signed off.</div>`)
+  : woMode === "board" ? `<div class="board">${WO_STATUS.filter(s => !DONE.includes(s)).map(s => { const c = ws.filter(w => w.status === s); return `<div class="col"><h3>${esc(s)} <span class="mut">${c.length}</span></h3>${c.map(card).join("")}</div>`; }).join("")}</div>`
+  : `<div class="scroll"><table class="stack"><thead><tr><th>No.</th><th>Date</th><th>Equipment</th><th>Type</th><th>Description</th><th>Priority</th><th>Status</th><th>Result</th></tr></thead><tbody>${ws.map(w => `<tr data-wo="${esc(w.id)}" style="cursor:pointer"><td><b>${esc(w.no)}</b></td><td>${esc(fmtD(w.date))}</td><td>${esc(eqName(w.equipmentId))}</td><td>${esc(w.type)}</td><td>${esc(w.description)} ${tagPills(w)}</td><td>${esc(w.priority)}</td><td>${esc(w.status)}</td><td>${esc(w.result || "")}</td></tr>`).join("")}</tbody></table></div>`}`;
 }
 function vPermits() {
   const pc = s => ({Requested: "n", Approved: "b", Active: "a", Suspended: "r", Closed: "g", Cancelled: "n"}[s]);
@@ -681,9 +687,17 @@ const close = () => { $("#sheet").classList.remove("on"); brandDraft = null;
   render(); };
 const head = (t, extra = "") => `<header><h2>${esc(t)}</h2><span class="sp"></span>${extra}<button class="btn" data-act="close" aria-label="Close">Close</button></header>`;
 const sel = (id, opts, v) => `<select id="${id}">${opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-const eqSel = (id, v) => `<select id="${id}"><option value="">Choose equipment</option>${list("equipment").sort((a, b) => a.tag.localeCompare(b.tag, undefined, {numeric: true})).map(e => `<option value="${esc(e.id)}" ${e.id === v ? "selected" : ""}>${esc(e.tag + " · " + e.name)}</option>`).join("")}</select>`;
-const chks = (name, opts, on = []) => `<div class="chks">${opts.map(o => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(o)}" ${on.includes(o) ? "checked" : ""}>${esc(o)}</label>`).join("")}</div>`;
-const getChks = name => [...document.querySelectorAll(`input[name="${name}"]:checked`)].map(i => i.value);
+const eqSel = (id, v, none) => `<select id="${id}"><option value="">${none || "Choose equipment"}</option>${list("equipment").sort((a, b) => a.tag.localeCompare(b.tag, undefined, {numeric: true})).map(e => `<option value="${esc(e.id)}" ${e.id === v ? "selected" : ""}>${esc(e.tag + " · " + e.name)}</option>`).join("")}</select>`;
+const chks = (name, opts, on = []) => { const all = opts.concat((on || []).filter(v => !opts.includes(v)));
+  return `<div class="chks">${all.map(o => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(o)}" ${(on || []).includes(o) ? "checked" : ""}>${esc(o)}</label>`).join("")}<label class="chk other">Other<input type="text" data-other="${name}" placeholder="Not listed? Type it here (separate with commas)"></label></div>`; };
+const getChks = name => { const out = [...document.querySelectorAll(`input[name="${name}"]:checked`)].map(i => i.value);
+  const o = document.querySelector(`input[data-other="${name}"]`); if (o) o.value.split(",").map(x => x.trim()).filter(Boolean).forEach(x => { if (!out.some(y => y.toLowerCase() === x.toLowerCase())) out.push(x); });
+  return out; };
+const req = t => `${t} <span class="req" aria-label="required">*</span>`;
+// Company-wide tags on work orders: everyone sees the same tag list.
+const allTags = () => [...new Set(list("workorders").flatMap(w => w.tags || []))].sort((a, b) => a.localeCompare(b));
+const tagPills = w => (w.tags || []).map(t => `<span class="pill n tag" data-tag="${esc(t)}">#${esc(t)}</span>`).join(" ");
+const workTypes = () => [...new Set(WORK_TYPES.concat(list("workorders").map(w => w.type).filter(Boolean)))];
 const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : ""; };
 const sigBox = (key, role, s) => `<div class="sigbox"><label>${esc(role)}</label>${s ? `<img class="sigimg" src="${esc(s.img)}" alt="Signature"><div class="small">${esc(s.name)} · ${esc(s.at)}</div>` : `<canvas class="sig" data-pad="${key}"></canvas><div class="row" style="margin-top:6px"><input type="text" id="sn_${key}" placeholder="Name" value="${esc(me.name)}" style="flex:1"><button class="btn s" data-clear="${key}">Clear</button><button class="btn s p" data-sign="${key}">Sign</button></div>`}</div>`;
 const pads = {};
@@ -708,8 +722,8 @@ function takeSig(key) {
 function eqForm(e) {
   const isNew = !e; e = e || {id: uid(), status: "In service", criticality: "Medium", hours: 0};
   open(head(isNew ? "Add equipment" : e.tag + " · " + e.name) + `<div class="grid g2">
-  <div class="f"><label for="e_tag">Equipment ID</label><input type="text" id="e_tag" value="${esc(e.tag)}" placeholder="e.g. MP-01"></div>
-  <div class="f"><label for="e_name">Name</label><input type="text" id="e_name" value="${esc(e.name)}" placeholder="e.g. Mud Pump No. 1"></div>
+  <div class="f"><label for="e_tag">${req("Equipment ID")}</label><input type="text" id="e_tag" value="${esc(e.tag)}" placeholder="e.g. MP-01"></div>
+  <div class="f"><label for="e_name">${req("Name")}</label><input type="text" id="e_name" value="${esc(e.name)}" placeholder="e.g. Mud Pump No. 1"></div>
   <div class="f"><label for="e_type">Equipment type (sets its checklists)</label>${isNew ? sel("e_type", templateNames(), e.type) : `<input type="text" id="e_type" value="${esc(e.type)}" disabled>`}</div>
   <div class="f"><label for="e_status">Status</label>${sel("e_status", EQ_STATUS, e.status)}</div>
   <div class="f"><label for="e_hours">Current operating hours</label><input type="number" id="e_hours" value="${esc(e.hours ?? 0)}" inputmode="numeric"></div>
@@ -737,7 +751,7 @@ function planSheet(p) {
   <details style="margin-bottom:12px"><summary class="small">Edit interval or last done${p.baseline ? " (starts from the day it was added)" : ""}</summary><div class="row" style="margin-top:8px">${sel("p_kind", ["days", "hours"], p.kind)}<input type="number" id="p_int" value="${esc(p.interval ?? "")}" placeholder="Interval" style="max-width:120px"><label class="small">Last done <input type="date" id="p_ld" value="${esc(p.lastDate)}" style="max-width:170px"></label>${p.kind === "hours" ? `<label class="small">at hours <input type="number" id="p_lh" value="${esc(p.lastHours)}" style="max-width:120px"></label>` : ""}<label class="chk"><input type="checkbox" id="p_ptw" ${p.ptwRequired ? "checked" : ""}>Needs PTW</label><button class="btn s" data-act="savePlan" data-id="${esc(p.id)}">Save</button></div></details>
   <div class="f"><label for="r_hours">Hour meter reading now</label><input type="number" id="r_hours" value="${esc(eq.hours ?? "")}" style="max-width:200px"></div>
   ${p.ptwRequired ? `<div class="f"><label for="r_ptw">Permit to work</label>${ptws.length ? `<select id="r_ptw">${ptws.map(x => `<option value="${esc(x.id)}">${esc(x.no + " · " + x.status)}</option>`).join("")}</select>` : `<div class="row"><span class="pill r">No approved permit for this equipment</span><button class="btn s" data-act="newPTW" data-eq="${esc(p.equipmentId)}">Raise permit</button></div>`}</div>` : ""}
-  <h3>Checklist</h3>${p.items.map((it, i) => `<div class="ck" data-i="${i}"><div class="a">${i + 1}. ${esc(it.activity)}</div><div class="q">${esc(it.requirement)}</div><div class="q"><b>Accept if:</b> ${esc(it.acceptance)}</div>
+  <h3>Checklist</h3>${CODE_LEGEND}${p.items.map((it, i) => `<div class="ck" data-i="${i}"><div class="a">${i + 1}. ${esc(it.activity)}</div><div class="q">${esc(it.requirement)}</div><div class="q"><b>Accept if:</b> ${esc(it.acceptance)}</div>
   <div class="codes">${CODES.map(c => `<button data-c="${c[0]}" title="${c[1]}">${c[0] === "NA" ? "N/A" : c[0]}</button>`).join("")}</div><input type="text" class="note" placeholder="Note (optional)"></div>`).join("")}
   <div class="row" style="margin:10px 0"><button class="btn s" data-act="allS">Mark the rest S</button></div>
   <div class="grid g2"><div class="f"><label for="r_find">Findings / condition</label><textarea id="r_find"></textarea></div><div class="f"><label for="r_corr">Corrective action</label><textarea id="r_corr"></textarea></div></div>
@@ -754,15 +768,19 @@ function recSheet(r) {
   $("#panel")._rec = r.id;
 }
 // A new work order always comes with its permit to work. Nothing starts until the safety team approves the permit.
-function newWorkOrder(w, note) {
+function newWorkOrder(w, note, noPermit) {
+  w.team = w.team || (S.equipment[w.equipmentId] || {}).dept || (acct && acct.team) || "";
+  if (noPermit) { Object.assign(w, {status: "Open", permitNeeded: false, createdBy: w.createdBy || me.name || "", createdById: w.createdById || (acct ? acct.userId : "")}); save("workorders", w, note || "Created (no permit needed)"); return null; }
   const p = {id: uid(), no: nextNo("ptws", "PTW"), date: today(), status: "Requested", equipmentId: w.equipmentId || "", description: w.description || "",
-    woId: w.id, woNo: w.no, types: [], hazards: [], precautions: [], ppe: [], isolations: [], gas: [], sig: {}, closeout: [], demo: w.demo,
+    woId: w.id, woNo: w.no, team: w.team, validText: suggestValid(), types: [], hazards: [], precautions: [], ppe: [], isolations: [], gas: [], sig: {}, closeout: [], demo: w.demo,
     requestedBy: me.name || "", requestedById: acct ? acct.userId : ""};
   Object.assign(w, {status: "Waiting for permit", ptwId: p.id, ptwNo: p.no, createdBy: w.createdBy || me.name || "", createdById: w.createdById || (acct ? acct.userId : "")});
   save("ptws", p, "Raised with " + w.no + ", sent to the safety team");
   save("workorders", w, note || "Created");
   return p;
 }
+// Suggested permit time: today's day shift. People can type anything.
+const suggestValid = () => `${fmtD(today())}, 07:00 to 19:00 (one shift)`;
 const woPermit = w => w && w.ptwId ? S.ptws[w.ptwId] : null;
 const permitOk = p => p && ["Approved", "Active", "Closed"].includes(p.status);
 function permitBanner(w) {
@@ -778,11 +796,14 @@ function woForm(w) {
   const pmt = woPermit(w), waiting = isNew || (pmt && !permitOk(pmt)), signer = isNew || canSignOffWO(w);
   const stOpts = waiting ? ["Waiting for permit"] : WO_STATUS.filter(s => s !== "Waiting for permit" && (signer || !["Verified", "Closed"].includes(s) || s === w.status));
   open(head(isNew ? "New work order" : w.no, isNew ? "" : `<button class="btn" data-act="pdfWO" data-id="${esc(w.id)}">PDF</button>`) + `${isNew ? "" : permitBanner(w)}${w.signoff ? `<div class="aumsg on ok">Signed off by ${esc(w.signoff.name)} · ${esc(w.signoff.at)}</div>` : ""}${w.createdBy ? `<p class="small mut">Assigned by ${esc(w.createdBy)}</p>` : ""}<div class="grid g2">
-  <div class="f"><label for="w_eq">Equipment</label>${eqSel("w_eq", w.equipmentId)}</div><div class="f"><label for="w_type">Type</label>${sel("w_type", ["Preventive", "Corrective", "Breakdown", "Inspection", "Certification"], w.type)}</div>
+  <div class="f"><label for="w_eq">Equipment (leave empty for a general task)</label>${eqSel("w_eq", w.equipmentId, "No equipment (general task)")}</div>
+  <div class="f"><label for="w_type">${req("Type of work")}</label><select id="w_type">${workTypes().map(o => `<option ${o === w.type ? "selected" : ""}>${esc(o)}</option>`).join("")}<option value="__other">Other (type your own)</option></select><input type="text" id="w_typeOther" placeholder="Type of work, e.g. Welding" style="margin-top:6px" hidden></div>
   <div class="f"><label for="w_pri">Priority</label>${sel("w_pri", ["High", "Medium", "Low"], w.priority)}</div><div class="f"><label for="w_st">Status</label>${sel("w_st", stOpts, waiting ? "Waiting for permit" : w.status === "Waiting for permit" ? "Open" : w.status)}${!signer ? `<div class="small mut">Only the person who assigned this, or a supervisor, can sign it off as Verified.</div>` : ""}</div>
-  <div class="f"><label for="w_res">Result code</label>${sel("w_res", ["", "S", "M", "D", "CA", "OOS", "N/A"], w.result || "")}</div><div class="f"><label for="w_asg">Assigned to</label>${people.length ? `<select id="w_asg"><option value="">Not assigned</option>${people.filter(p => p.name).map(p => `<option value="${esc(p.user_id)}" ${p.user_id === w.assigneeId || (!w.assigneeId && p.name === w.assignee) ? "selected" : ""}>${esc(p.name)}${p.team ? " · " + esc(deptName(p.team)) : ""}</option>`).join("")}</select>` : `<input type="text" id="w_asg" value="${esc(w.assignee)}">`}</div>
+  <div class="f"><label for="w_res">Result code</label><select id="w_res">${[["", "Not set"]].concat(CODES.map(c => [c[0] === "NA" ? "N/A" : c[0], (c[0] === "NA" ? "N/A" : c[0]) + " · " + c[1]])).map(([v, l]) => `<option value="${esc(v)}" ${v === (w.result || "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div><div class="f"><label for="w_asg">Assigned to</label>${people.length ? `<select id="w_asg"><option value="">Not assigned</option>${people.filter(p => p.name).map(p => `<option value="${esc(p.user_id)}" ${p.user_id === w.assigneeId || (!w.assigneeId && p.name === w.assignee) ? "selected" : ""}>${esc(p.name)}${p.team ? " · " + esc(deptName(p.team)) : ""}</option>`).join("")}</select>` : `<input type="text" id="w_asg" value="${esc(w.assignee)}">`}</div>
   <div class="f"><label>Permit to work</label><div style="padding-top:8px">${isNew ? `<span class="small mut">Raised automatically and sent to the safety team when you save.</span>` : pmt ? `<a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(pmt.id)}">${esc(pmt.no)}</a> · ${esc(pmt.status === "Requested" ? "waiting for safety" : pmt.status)}` : esc(w.ptwNo || "None")}</div></div><div class="f"><label for="w_down">Downtime hours</label><input type="number" id="w_down" value="${esc(w.downtime)}"></div></div>
-  <div class="f"><label for="w_desc">Description</label><textarea id="w_desc">${esc(w.description)}</textarea></div>
+  <div class="f"><label for="w_desc">${req("Description of the work")}</label><textarea id="w_desc">${esc(w.description)}</textarea></div>
+  ${isNew ? `<label class="chk" style="margin:4px 0 10px"><input type="checkbox" id="w_permit" checked> Needs a permit to work (the safety team must approve before work starts). Work on equipment always needs one.</label>` : ""}
+  <div class="f"><label for="w_tags">Tags (shared across the company, separate with commas)</label><input type="text" id="w_tags" list="tagList" value="${esc((w.tags || []).join(", "))}" placeholder="e.g. rig 2, shutdown, urgent spares"><datalist id="tagList">${allTags().map(t => `<option value="${esc(t)}">`).join("")}</datalist></div>
   <div class="grid g2"><div class="f"><label for="w_find">Findings</label><textarea id="w_find">${esc(w.findings)}</textarea></div><div class="f"><label for="w_corr">Corrective action</label><textarea id="w_corr">${esc(w.corrective)}</textarea></div></div>
   <div class="grid g2"><div class="f"><label for="w_parts">Parts / consumables</label><input type="text" id="w_parts" value="${esc(w.parts)}"></div><div class="f"><label for="w_lab">Labour hours</label><input type="number" id="w_lab" value="${esc(w.labour)}"></div></div>
   <div class="row"><button class="btn p" data-act="saveWO" data-id="${esc(w.id)}">Save</button>${isNew ? "" : `<button class="btn d" data-act="delWO" data-id="${esc(w.id)}">Delete</button>`}</div>
@@ -796,11 +817,11 @@ function ptwForm(p, eqId) {
   const iso = (p.isolations.length ? p.isolations : [{}, {}]).map((r, i) => `<tr>${["energy", "point", "tag", "by", "verified"].map(k => `<td><input type="text" data-iso="${i}" data-k="${k}" value="${esc(r[k])}"></td>`).join("")}</tr>`).join("");
   const gas = (p.gas.length ? p.gas : [{}]).map((r, i) => `<tr>${["time", "o2", "lel", "h2s", "co", "by"].map(k => `<td><input type="text" data-gas="${i}" data-k="${k}" value="${esc(r[k])}"></td>`).join("")}</tr>`).join("");
   open(head(p.no, `<span class="pill b">${esc(p.status)}</span>${isNew ? "" : `<button class="btn" data-act="pdfPTW" data-id="${esc(p.id)}">PDF</button>`}`) + `<p class="small mut">No work may start until this permit is approved and the precautions are in place.</p>
-  <h3>1. Work details</h3><div class="grid g2"><div class="f"><label for="t_eq">Equipment</label>${eqSel("t_eq", p.equipmentId)}</div><div class="f"><label for="t_loc">Location / area</label><input type="text" id="t_loc" value="${esc(p.location)}"></div>
-  <div class="f"><label for="t_from">Valid from</label><input type="datetime-local" id="t_from" value="${esc(p.validFrom)}"></div><div class="f"><label for="t_to">Valid to</label><input type="datetime-local" id="t_to" value="${esc(p.validTo)}"></div>
+  <h3>1. Work details</h3><div class="grid g2"><div class="f"><label for="t_eq">Equipment (optional)</label>${eqSel("t_eq", p.equipmentId, "No equipment")}</div><div class="f"><label for="t_loc">Location / area</label><input type="text" id="t_loc" value="${esc(p.location)}"></div>
+  <div class="f"><label for="t_valid">${req("Valid for")}</label><input type="text" id="t_valid" value="${esc(p.validText || (p.validFrom ? (p.validFrom + " to " + (p.validTo || "")).replace(/T/g, " ") : suggestValid()))}" placeholder="${esc(suggestValid())}"><div class="small mut">Suggested: one shift. Change it to suit the job, e.g. "14 Dec, 08:00 to 12:00".</div></div>
   ${isSafety() ? `<div class="f"><label for="t_jsa">Risk management reference (optional, safety team only)</label><input type="text" id="t_jsa" value="${esc(p.jsa)}"></div>` : ""}<div class="f"><label>Linked work order</label><div style="padding-top:8px">${p.woId && S.workorders[p.woId] ? `<a class="linkbtn" role="button" tabindex="0" data-wo="${esc(p.woId)}">${esc(p.woNo)}</a>` : esc(p.woNo || "None")}</div></div></div>
-  <div class="f"><label for="t_desc">Description of work</label><textarea id="t_desc">${esc(p.description)}</textarea></div>
-  <h3>2. Permit type</h3>${chks("types", PTW_TYPES, p.types)}<h3>3. Hazards</h3>${chks("hazards", HAZARDS, p.hazards)}<h3>4. Precautions</h3>${chks("prec", PRECAUTIONS, p.precautions)}
+  <div class="f"><label for="t_desc">${req("Description of work")}</label><textarea id="t_desc">${esc(p.description)}</textarea></div>
+  <h3>2. ${req("Permit type")}</h3>${chks("types", PTW_TYPES, p.types)}<h3>3. Hazards</h3>${chks("hazards", HAZARDS, p.hazards)}<h3>4. Precautions</h3>${chks("prec", PRECAUTIONS, p.precautions)}
   <h3>5. Energy isolation (LOTO)</h3><div class="scroll"><table><thead><tr><th>Energy</th><th>Isolation point</th><th>Lock / tag no.</th><th>Isolated by</th><th>Verified by</th></tr></thead><tbody>${iso}</tbody></table></div><button class="btn s" data-act="addIso">Add row</button>
   <h3>6. Gas test</h3><div class="scroll"><table><thead><tr><th>Time</th><th>O2 %</th><th>LEL %</th><th>H2S ppm</th><th>CO ppm</th><th>Tested by</th></tr></thead><tbody>${gas}</tbody></table></div><button class="btn s" data-act="addGas">Add row</button>
   <h3>7. PPE</h3>${chks("ppe", PPE, p.ppe)}
@@ -808,18 +829,24 @@ function ptwForm(p, eqId) {
   ${isNew ? `<p class="small mut">Save first, then collect signatures.</p>` : `<h3>8. Safety approval</h3>${p.sig.appr ? `<div class="grid g3">${sigBox("appr", "Approved by (safety)", p.sig.appr)}</div>` : isSafety() ? (p.status === "Requested" ? `<p class="small mut">Check the hazards, precautions and PPE above and save, then sign to approve. Work on ${esc(p.woNo || "this job")} can start once you sign.</p><div class="grid g3">${sigBox("appr", "Safety approval", null)}</div>` : "") : `<div class="aumsg on">${p.status === "Requested" ? "Waiting for the safety team to approve. Only HSE can approve permits." : "Not approved."}</div>`}
   <div class="row" style="margin-top:12px">${p.status === "Approved" ? `<button class="btn p" data-act="ptwSt" data-st="Active">Start work (activate)</button>` : ""}${p.status === "Active" ? `<button class="btn" data-act="ptwSt" data-st="Suspended">Suspend</button>` : ""}${p.status === "Suspended" ? `<button class="btn" data-act="ptwSt" data-st="Active">Resume</button>` : ""}${["Requested", "Approved"].includes(p.status) && isSafety() ? `<button class="btn d" data-act="ptwSt" data-st="Cancelled">Cancel permit</button>` : ""}</div>
   ${["Active", "Suspended", "Closed"].includes(p.status) ? `<h3>9. Close-out</h3>${chks("close", CLOSEOUT, p.closeout)}<div class="grid g2" style="margin-top:10px">${sigBox("cperf", "Performing authority (work complete)", p.sig.cperf)}${sigBox("ciss", "Issuing authority (permit closed)", p.sig.ciss)}</div>${p.status !== "Closed" ? `<button class="btn p" style="margin-top:12px" data-act="ptwClose">Close permit</button>` : ""}` : ""}`}
+  ${isNew ? "" : commentBox("ptws", p.id)}
   ${(p.log || []).length ? `<h3>Activity</h3><p class="small mut">${p.log.slice().reverse().map(l => esc(l.at + " · " + l.by + " · " + l.note)).join("<br>")}</p>` : ""}`);
   $("#panel")._ptwMeta = {id: p.id, isNew, lock};
   $("#panel")._ptw = p;
 }
 function readPTW(p) {
   const rows = (attr, keys) => { const out = []; document.querySelectorAll(`input[data-${attr}]`).forEach(i => { const n = +i.dataset[attr]; (out[n] = out[n] || {})[i.dataset.k] = i.value.trim(); }); return out.filter(r => r && keys.some(k => r[k])); };
-  return Object.assign(p, {equipmentId: val("t_eq"), location: val("t_loc"), validFrom: val("t_from"), validTo: val("t_to"), jsa: $("#t_jsa") ? val("t_jsa") : p.jsa, woNo: p.woNo || "", description: val("t_desc"),
+  return Object.assign(p, {equipmentId: val("t_eq"), location: val("t_loc"), validText: val("t_valid"), jsa: $("#t_jsa") ? val("t_jsa") : p.jsa, woNo: p.woNo || "", description: val("t_desc"),
     types: getChks("types"), hazards: getChks("hazards"), precautions: getChks("prec"), ppe: getChks("ppe"),
     isolations: rows("iso", ["energy", "point", "tag", "by", "verified"]), gas: rows("gas", ["time", "o2", "lel", "h2s", "co", "by"])});
 }
 
 // ---------- actions ----------
+document.addEventListener("change", e => {
+  if (e.target.id === "w_type") { const o = $("#w_typeOther"); if (o) { o.hidden = e.target.value !== "__other"; if (!o.hidden) o.focus(); } }
+  if (e.target.id === "w_eq") { const c = $("#w_permit"); if (c) { if (e.target.value) c.checked = true; c.disabled = !!e.target.value; } }
+});
+document.addEventListener("click", e => { const tg = e.target.closest("[data-tag]"); if (tg && !e.target.closest("#sheet")) { query = tg.dataset.tag ? "#" + tg.dataset.tag : ""; render(); } });
 document.addEventListener("change", e => { if (e.target.id === "siteSel") { siteFilter = e.target.value; lsSet("siteFilter", siteFilter); return render(); } if (e.target.id === "deptSel") { deptFilter = e.target.value; lsSet("deptFilter", deptFilter); render(); } });
 document.addEventListener("input", e => { if (e.target.id === "auEmail") authDraft.email = e.target.value; if (e.target.id === "auPw") authDraft.pw = e.target.value; });
 document.addEventListener("change", e => { if (e.target.id === "auShow") { const p = $("#auPw"); if (p) p.type = e.target.checked ? "text" : "password"; } });
@@ -988,21 +1015,24 @@ document.addEventListener("click", async e => {
     case "submitRec": return submitRec(S.plans[id]);
     case "saveWO": {
       const meta = $("#panel")._wo, cur = S.workorders[id] || {id, no: meta.no, date: meta.date};
-      if (!val("w_eq") || !val("w_desc")) return toast("Choose equipment and describe the work");
+      if (!val("w_desc")) return toast("Describe the work (required)");
+      const wtype = val("w_type") === "__other" ? val("w_typeOther") : val("w_type"); if (!wtype) return toast("Type the kind of work (required)");
       const before = cur.status;
-      Object.assign(cur, {equipmentId: val("w_eq"), type: val("w_type"), priority: val("w_pri"), status: val("w_st"), result: val("w_res"), assignee: people.length ? personName(val("w_asg")) : val("w_asg"), assigneeId: people.length ? val("w_asg") : "", ptwNo: cur.ptwNo || "", downtime: num(val("w_down")), description: val("w_desc"), findings: val("w_find"), corrective: val("w_corr"), parts: val("w_parts"), labour: num(val("w_lab"))});
+      Object.assign(cur, {equipmentId: val("w_eq"), type: wtype, tags: [...new Set(val("w_tags").split(",").map(x => x.trim().replace(/^#/, "")).filter(Boolean))], priority: val("w_pri"), status: val("w_st"), result: val("w_res"), assignee: people.length ? personName(val("w_asg")) : val("w_asg"), assigneeId: people.length ? val("w_asg") : "", ptwNo: cur.ptwNo || "", downtime: num(val("w_down")), description: val("w_desc"), findings: val("w_find"), corrective: val("w_corr"), parts: val("w_parts"), labour: num(val("w_lab"))});
       const pm = woPermit(cur);
       if (pm && !permitOk(pm)) cur.status = "Waiting for permit";   // nothing starts without the permit
       if (["Verified", "Closed"].includes(cur.status) && before !== cur.status) { if (!canSignOffWO(cur)) { cur.status = before; return toast("Only the person who assigned this, or a supervisor, can sign it off"); } cur.signoff = {name: me.name || acct && acct.email || "", at: nowStamp()}; }
       if (pm && cur.status === "In progress" && pm.status === "Approved") { pm.status = "Active"; save("ptws", pm, "Work started on " + cur.no); }
       if (["Completed", "Verified", "Closed"].includes(cur.status) && !cur.completed) cur.completed = today();
       if (cur.hours == null && S.equipment[cur.equipmentId]) cur.hours = S.equipment[cur.equipmentId].hours;
-      if (meta.isNew) { const np = newWorkOrder(cur, "Created"); toast(`Work order saved. Permit ${np.no} sent to the safety team. Work can't start until they approve it.`); return close(); }
+      if (meta.isNew) { const noPermit = !cur.equipmentId && $("#w_permit") && !$("#w_permit").checked;
+        const np = newWorkOrder(cur, "Created", noPermit);
+        toast(np ? `Work order saved. Permit ${np.no} sent to the safety team. Work can't start until they approve it.` : "Task saved. No permit needed, so work can start."); return close(); }
       save("workorders", cur, before !== cur.status ? "Status: " + before + " → " + cur.status : "Edited"); toast("Saved"); return close();
     }
     case "delWO": if (t.dataset.sure) { remove("workorders", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
     case "addIso": case "addGas": { const p = readPTW($("#panel")._ptw); (a === "addIso" ? p.isolations : p.gas).push({}); return ptwForm(p); }
-    case "savePTW": { const meta = $("#panel")._ptwMeta, p = readPTW($("#panel")._ptw); if (!p.equipmentId || !p.description) return toast("Choose equipment and describe the work"); if (!p.types.length) return toast("Tick at least one permit type");
+    case "savePTW": { const meta = $("#panel")._ptwMeta, p = readPTW($("#panel")._ptw); if (!p.description) return toast("Describe the work (required)"); if (!p.validText) return toast("Say how long the permit is valid (required)"); if (!p.types.length) return toast("Tick at least one permit type (required)");
       save("ptws", p, meta.isNew ? "Raised" : "Edited"); toast("Permit saved"); return ptwForm(S.ptws[p.id]); }
     case "ptwSt": { const p = S.ptws[$("#panel")._ptwMeta.id], st = t.dataset.st; const b = p.status; p.status = st; save("ptws", p, b + " → " + st);
       const w = p.woId && S.workorders[p.woId]; if (w && st === "Cancelled") save("workorders", w, "Permit " + p.no + " cancelled by the safety team");
@@ -1124,7 +1154,7 @@ async function pdfWO(w) {
   download(w.no + ".pdf", doc.output("blob"));
 }
 async function pdfPTW(p) {
-  const doc = await pdfDoc("Permit to work " + p.no, eqName(p.equipmentId) + "   Status: " + p.status + "   Valid: " + (p.validFrom || "").replace("T", " ") + " to " + (p.validTo || "").replace("T", " ")); if (!doc) return;
+  const doc = await pdfDoc("Permit to work " + p.no, eqName(p.equipmentId) + "   Status: " + p.status + "   Valid: " + (p.validText || ((p.validFrom || "").replace("T", " ") + " to " + (p.validTo || "").replace("T", " ")))); if (!doc) return;
   tbl(doc, ["Field", "Detail"], [["Location", p.location || ""], ["Description", p.description || ""], ["JSA ref.", p.jsa || ""], ["Linked work order", p.woNo || ""], ["Permit type", (p.types || []).join(", ")], ["Hazards", (p.hazards || []).join(", ")], ["Precautions", (p.precautions || []).join(", ")], ["PPE", (p.ppe || []).join(", ")]], 92);
   if (p.isolations.length) tbl(doc, ["Energy", "Isolation point", "Lock / tag", "Isolated by", "Verified by"], p.isolations.map(r => [r.energy, r.point, r.tag, r.by, r.verified]));
   if (p.gas.length) tbl(doc, ["Time", "O2 %", "LEL %", "H2S ppm", "CO ppm", "By"], p.gas.map(r => [r.time, r.o2, r.lel, r.h2s, r.co, r.by]));
@@ -1298,7 +1328,8 @@ const blobDel = k => { try { blobDb.transaction("b", "readwrite").objectStore("b
 // Only that team, and roles that see every team, can see them. Equipment with no team is company-wide.
 function teamOf(kind, id) {
   if (kind === "equipment") return (S.equipment[id] || {}).dept || "";
-  if (kind === "workorders") return (S.equipment[(S.workorders[id] || {}).equipmentId] || {}).dept || "";
+  if (kind === "workorders") { const w = S.workorders[id] || {}; return (S.equipment[w.equipmentId] || {}).dept || w.team || ""; }
+  if (kind === "ptws") { const p = S.ptws[id] || {}; return p.woId ? teamOf("workorders", p.woId) : (S.equipment[p.equipmentId] || {}).dept || p.team || ""; }
   if (kind === "comments") { const c = S.comments[id]; return c ? teamOf(c.parentKind, c.parentId) : ""; }
   return "";
 }

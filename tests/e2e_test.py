@@ -11,7 +11,7 @@ def route(r):
     if "fonts.g" in u: return r.fulfill(body="", content_type="text/css")
     return r.continue_()
 def sign(page):
-    c=page.locator("canvas.sig").first; b=c.bounding_box()
+    c=page.locator("canvas.sig").first; c.scroll_into_view_if_needed(); b=c.bounding_box()
     page.mouse.move(b["x"]+20,b["y"]+40); page.mouse.down(); page.mouse.move(b["x"]+120,b["y"]+70,steps=8); page.mouse.move(b["x"]+200,b["y"]+30,steps=8); page.mouse.up()
     page.locator("[data-sign]").first.click()
 def toast(page): return page.locator("#toast").inner_text()
