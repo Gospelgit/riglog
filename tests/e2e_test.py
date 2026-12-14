@@ -42,9 +42,10 @@ with sync_playwright() as p:
     page.goto("http://localhost:8765/index.html#work"); page.wait_for_timeout(300); print("WO board:", page.inner_text(".board").replace("\n"," | ")[:300])
     page.screenshot(path=f"{out}/work.png",full_page=True)
     # PTW sign 3 -> Approved -> Active
-    page.goto("http://localhost:8765/index.html#permits"); page.wait_for_timeout(300); page.locator("[data-ptw]").first.click(); page.wait_for_timeout(300)
+    page.goto("http://localhost:8765/index.html#permits"); page.wait_for_timeout(300); (page.locator("[data-ptw]", has_text="CR-01").first if page.locator("[data-ptw]", has_text="CR-01").count() else page.locator("[data-ptw]").first).click(); page.wait_for_timeout(300)
     print("PANEL:", page.inner_text("#panel")[:200].replace("\n"," | "), "| sheet on:", page.locator("#sheet.on").count(), "| sign btns:", page.locator("[data-sign]").count())
-    for k in ["perf","iss","appr"]:
+    if not page.locator("input[name=types]:checked").count(): page.locator("input[name=types]").first.check(); page.click("[data-act=savePTW]"); page.wait_for_timeout(300)
+    for k in ["appr"]:
         c=page.locator(f'canvas[data-pad="{k}"]'); c.scroll_into_view_if_needed(); bb=c.bounding_box()
         page.mouse.move(bb["x"]+20,bb["y"]+40); page.mouse.down(); page.mouse.move(bb["x"]+150,bb["y"]+60,steps=6); page.mouse.up(); page.click(f'[data-sign="{k}"]'); page.wait_for_timeout(200)
     print("PTW status:", page.locator("#panel header .pill").inner_text())
@@ -59,7 +60,7 @@ with sync_playwright() as p:
     page.click("[data-act=allS]"); sign(page); page.click("[data-act=submitRec]"); page.wait_for_timeout(300); print("T3:", toast(page))
     # supervisor + manager sign a record
     page.goto("http://localhost:8765/index.html#dashboard"); page.wait_for_timeout(300)
-    page.locator("[data-rec]").first.click(); page.wait_for_timeout(300); sign(page); page.wait_for_timeout(200); sign(page); page.wait_for_timeout(200)
+    page.locator("[data-rec]").first.click(); page.wait_for_timeout(300); sign(page); page.wait_for_timeout(200)
     print("Record status:", page.locator("#panel header .pill").inner_text())
     with page.expect_download() as d: page.click("[data-act=pdfRec]")
     d.value.save_as(f"{out}/record.pdf"); print("record pdf ok")
@@ -74,7 +75,7 @@ with sync_playwright() as p:
     # add equipment with imported type
     page.goto("http://localhost:8765/index.html#equipment"); page.click("[data-act=newEq]"); page.fill("#e_tag","TD-01"); page.fill("#e_name","Top Drive"); page.select_option("#e_type","Top Drive"); page.fill("#e_hours","500"); page.click("[data-act=saveEq]"); page.wait_for_timeout(400)
     print("TD plans:", page.evaluate("1"), toast(page))
-    page.locator("tr",has_text="TD-01").click(); page.wait_for_timeout(300); print("TD tasks:", page.locator("#panel .list").first.inner_text().replace("\n"," | ")[:400]); page.click("[data-act=close]")
+    page.locator("tr[data-eq]",has_text="TD-01").first.click(); page.wait_for_timeout(300); print("TD tasks:", page.locator("#panel .list").first.inner_text().replace("\n"," | ")[:400]); page.click("[data-act=close]")
     # reload persistence
     page.reload(); page.wait_for_timeout(800); page.goto("http://localhost:8765/index.html#equipment"); page.wait_for_timeout(300)
     print("after reload rows:", page.locator("tbody tr").count())

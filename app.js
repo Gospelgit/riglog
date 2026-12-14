@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "11 Dec 2026 (standard colour, logo only)";
+const APP_VERSION = "14 Dec 2026 (work orders need a safety-approved permit)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -28,6 +28,15 @@ const deptName = id => (S.departments[id] || {}).name || "";
 const myTeam = () => (acct && acct.team) || "";
 let pickOpen = false, pickTeamId = "", openHandover = false;   // team picker opened from More to change team; team chosen to join
 const isAdmin = () => !!acct && ["Owner", "Admin"].includes(acct.role);
+// Safety people (approve permits): anyone in the HSE team, plus anyone with the HSE Officer role (Gospel, 14 Dec).
+const isSafetyTeam = t => /\b(hse|hsse|qhse|safety)\b/i.test(deptName(t || "") || t || "");
+const isSafety = () => !sb || !acct || !acct.userId || acct.role === "HSE Officer" || isSafetyTeam(acct.team);
+// Supervisor of a team: its lead, or anyone with the Supervisor role in that team.
+const supervises = team => !sb || !acct || !acct.userId || ((acct.teamLead || acct.role === "Supervisor") && !!team && team === acct.team);
+// Who can create (assign) work orders: supervisors and leads, plus management.
+const canAssignWork = () => !sb || !acct || !acct.userId || acct.teamLead || acct.role === "Supervisor" || isAdmin() || ["Rig Manager", "Company Man"].includes(acct.role);
+// Sign-off of finished work: the person who assigned it, or a supervisor of its team (Gospel and Caleb, 14 Dec).
+const canSignOffWO = w => !sb || !acct || !acct.userId || w.createdById === acct.userId || supervises(teamOf("workorders", w.id));
 const canSeeAll = () => !sb || !acct || ["Owner", "Admin", "Rig Manager", "Company Man"].includes(acct.role);
 const isDrillName = n => /drill/i.test(n || "");
 const teamDrills = id => { const d = S.departments[id]; return !!(d && (d.drilling ?? isDrillName(d.name))); };
@@ -80,7 +89,7 @@ const deptPicker = () => sitePicker() + (depts().length && canSeeAll() ? `<selec
 const ROLES = ["Technician", "Supervisor", "Rig Manager", "HSE Officer", "Company Man"];
 const CODES = [["S","Satisfactory"],["M","Monitor"],["D","Defect"],["CA","Corrective action"],["OOS","Out of service"],["NA","N/A"]];
 const EQ_STATUS = ["In service", "Standby", "Under maintenance", "Out of service", "Decommissioned"];
-const WO_STATUS = ["Open", "In progress", "Awaiting parts", "Completed", "Verified", "Closed"];
+const WO_STATUS = ["Waiting for permit", "Open", "In progress", "Awaiting parts", "Completed", "Verified", "Closed"];
 const PTW_STATUS = ["Requested", "Approved", "Active", "Suspended", "Closed", "Cancelled"];
 const PTW_TYPES = ["Cold work","Hot work","Electrical","Work at height","Confined space","Lifting","Excavation","Pressure / well control"];
 const HAZARDS = ["Flammable gas","Toxic gas (H2S, CO)","Stored pressure","Electrical energy","Rotating parts","Hot surfaces","Suspended loads","Falls from height","Chemicals","Noise"];
@@ -609,7 +618,7 @@ function vWork() {
   if (query) ws = ws.filter(w => (w.no + w.description + eqName(w.equipmentId)).toLowerCase().includes(query.toLowerCase()));
   const pc = p => p === "High" ? "r" : p === "Medium" ? "a" : "n";
   const card = w => `<div class="wo" data-wo="${esc(w.id)}"><div class="row"><b>${esc(w.no)}</b><span class="sp"></span><span class="pill ${pc(w.priority)}">${esc(w.priority)}</span></div><div>${esc(w.description)}</div><div class="m small mut">${esc(eqName(w.equipmentId))}</div></div>`;
-  return `<h2>Work orders</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newWO">New work order</button><div class="seg"><button data-wm="board" class="${woMode === "board" ? "on" : ""}">Board</button><button data-wm="table" class="${woMode === "table" ? "on" : ""}">Table</button></div><input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:240px"></div>
+  return `<h2>Work orders</h2><div class="row" style="margin-bottom:12px">${canAssignWork() ? `<button class="btn p" data-act="newWO">New work order</button>` : ""}<div class="seg"><button data-wm="board" class="${woMode === "board" ? "on" : ""}">Board</button><button data-wm="table" class="${woMode === "table" ? "on" : ""}">Table</button></div><input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:240px"></div>
   ${woMode === "board" ? `<div class="board">${WO_STATUS.map(s => { const c = ws.filter(w => w.status === s); return `<div class="col"><h3>${esc(s)} <span class="mut">${c.length}</span></h3>${c.map(card).join("")}</div>`; }).join("")}</div>`
   : `<div class="scroll"><table class="stack"><thead><tr><th>No.</th><th>Date</th><th>Equipment</th><th>Type</th><th>Description</th><th>Priority</th><th>Status</th><th>Result</th></tr></thead><tbody>${ws.map(w => `<tr data-wo="${esc(w.id)}" style="cursor:pointer"><td><b>${esc(w.no)}</b></td><td>${esc(fmtD(w.date))}</td><td>${esc(eqName(w.equipmentId))}</td><td>${esc(w.type)}</td><td>${esc(w.description)}</td><td>${esc(w.priority)}</td><td>${esc(w.status)}</td><td>${esc(w.result || "")}</td></tr>`).join("")}</tbody></table></div>`}`;
 }
@@ -730,20 +739,42 @@ function planSheet(p) {
   <div class="row" style="margin-top:14px"><button class="btn p" data-act="submitRec" data-id="${esc(p.id)}">Submit for supervisor sign-off</button></div>`);
 }
 function recSheet(r) {
-  const canSup = !r.sig.sup, canMgr = r.sig.sup && !r.sig.mgr;
+  const canSup = !r.sig.sup && supervises((S.equipment[r.equipmentId] || {}).dept), canMgr = false;
   open(head(r.title, `<span class="pill ${r.status === "Verified" ? "g" : "a"}">${esc(r.status)}</span><button class="btn" data-act="pdfRec" data-id="${esc(r.id)}">PDF</button>`) + `<p class="mut">${esc(eqName(r.equipmentId))} · ${esc(fmtD(r.date))} · hours ${esc(r.hours ?? "")}${r.ptwNo ? " · " + esc(r.ptwNo) : ""}</p>
   <div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Activity</th><th>Status</th><th>Note</th></tr></thead><tbody>${r.items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.activity)}</td><td><b>${esc(it.code === "NA" ? "N/A" : it.code)}</b></td><td>${esc(it.note || "")}</td></tr>`).join("")}</tbody></table></div>
   <p><b>Findings:</b> ${esc(r.findings || "None")}<br><b>Corrective action:</b> ${esc(r.corrective || "None")}<br><b>Parts:</b> ${esc(r.parts || "None")}</p>
-  <div class="grid g3">${sigBox("tech", "Technician", r.sig.tech)}${canSup ? sigBox("sup", "Supervisor", null) : sigBox("sup", "Supervisor", r.sig.sup)}${r.sig.sup ? (canMgr ? sigBox("mgr", "Rig manager verification", null) : sigBox("mgr", "Rig manager verification", r.sig.mgr)) : `<div class="sigbox mut small">Rig manager signs after the supervisor.</div>`}</div>`);
+  <div class="grid g3">${sigBox("tech", "Technician", r.sig.tech)}${canSup ? sigBox("sup", "Supervisor sign-off", null) : r.sig.sup ? sigBox("sup", "Supervisor sign-off", r.sig.sup) : `<div class="sigbox mut small">Waiting for the team's supervisor to sign off.</div>`}</div>`);
   $("#panel")._rec = r.id;
 }
+// A new work order always comes with its permit to work. Nothing starts until the safety team approves the permit.
+function newWorkOrder(w, note) {
+  const p = {id: uid(), no: nextNo("ptws", "PTW"), date: today(), status: "Requested", equipmentId: w.equipmentId || "", description: w.description || "",
+    woId: w.id, woNo: w.no, types: [], hazards: [], precautions: [], ppe: [], isolations: [], gas: [], sig: {}, closeout: [], demo: w.demo,
+    requestedBy: me.name || "", requestedById: acct ? acct.userId : ""};
+  Object.assign(w, {status: "Waiting for permit", ptwId: p.id, ptwNo: p.no, createdBy: w.createdBy || me.name || "", createdById: w.createdById || (acct ? acct.userId : "")});
+  save("ptws", p, "Raised with " + w.no + ", sent to the safety team");
+  save("workorders", w, note || "Created");
+  return p;
+}
+const woPermit = w => w && w.ptwId ? S.ptws[w.ptwId] : null;
+const permitOk = p => p && ["Approved", "Active", "Closed"].includes(p.status);
+function permitBanner(w) {
+  const p = woPermit(w); if (!p) return "";
+  if (p.status === "Cancelled") return `<div class="aumsg on">Permit ${esc(p.no)} was cancelled by the safety team. This work can't start. <a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(p.id)}">Open permit</a></div>`;
+  if (!permitOk(p)) return `<div class="aumsg on">Not approved to begin yet. Permit ${esc(p.no)} is waiting for the safety team. <a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(p.id)}">Open permit</a></div>`;
+  const by = p.sig && p.sig.appr ? ` by ${esc(p.sig.appr.name)}` : "";
+  return `<div class="aumsg on ok">Permit ${esc(p.no)} approved${by}. Work can start. <a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(p.id)}">Open permit</a></div>`;
+}
 function woForm(w) {
-  const isNew = !w; w = w || {id: uid(), no: nextNo("workorders", "WO"), date: today(), type: "Corrective", priority: "Medium", status: "Open"};
-  open(head(isNew ? "New work order" : w.no, isNew ? "" : `<button class="btn" data-act="pdfWO" data-id="${esc(w.id)}">PDF</button>`) + `<div class="grid g2">
+  if (!w && !canAssignWork()) { open(head("New work order") + `<p>Only a supervisor or team lead can create work orders. Ask your supervisor to assign the work.</p>`); return; }
+  const isNew = !w; w = w || {id: uid(), no: nextNo("workorders", "WO"), date: today(), type: "Corrective", priority: "Medium", status: "Waiting for permit"};
+  const pmt = woPermit(w), waiting = isNew || (pmt && !permitOk(pmt)), signer = isNew || canSignOffWO(w);
+  const stOpts = waiting ? ["Waiting for permit"] : WO_STATUS.filter(s => s !== "Waiting for permit" && (signer || !["Verified", "Closed"].includes(s) || s === w.status));
+  open(head(isNew ? "New work order" : w.no, isNew ? "" : `<button class="btn" data-act="pdfWO" data-id="${esc(w.id)}">PDF</button>`) + `${isNew ? "" : permitBanner(w)}${w.signoff ? `<div class="aumsg on ok">Signed off by ${esc(w.signoff.name)} · ${esc(w.signoff.at)}</div>` : ""}${w.createdBy ? `<p class="small mut">Assigned by ${esc(w.createdBy)}</p>` : ""}<div class="grid g2">
   <div class="f"><label for="w_eq">Equipment</label>${eqSel("w_eq", w.equipmentId)}</div><div class="f"><label for="w_type">Type</label>${sel("w_type", ["Preventive", "Corrective", "Breakdown", "Inspection", "Certification"], w.type)}</div>
-  <div class="f"><label for="w_pri">Priority</label>${sel("w_pri", ["High", "Medium", "Low"], w.priority)}</div><div class="f"><label for="w_st">Status</label>${sel("w_st", WO_STATUS, w.status)}</div>
+  <div class="f"><label for="w_pri">Priority</label>${sel("w_pri", ["High", "Medium", "Low"], w.priority)}</div><div class="f"><label for="w_st">Status</label>${sel("w_st", stOpts, waiting ? "Waiting for permit" : w.status === "Waiting for permit" ? "Open" : w.status)}${!signer ? `<div class="small mut">Only the person who assigned this, or a supervisor, can sign it off as Verified.</div>` : ""}</div>
   <div class="f"><label for="w_res">Result code</label>${sel("w_res", ["", "S", "M", "D", "CA", "OOS", "N/A"], w.result || "")}</div><div class="f"><label for="w_asg">Assigned to</label>${people.length ? `<select id="w_asg"><option value="">Not assigned</option>${people.filter(p => p.name).map(p => `<option value="${esc(p.user_id)}" ${p.user_id === w.assigneeId || (!w.assigneeId && p.name === w.assignee) ? "selected" : ""}>${esc(p.name)}${p.team ? " · " + esc(deptName(p.team)) : ""}</option>`).join("")}</select>` : `<input type="text" id="w_asg" value="${esc(w.assignee)}">`}</div>
-  <div class="f"><label for="w_ptw">PTW no.</label><input type="text" id="w_ptw" value="${esc(w.ptwNo)}"></div><div class="f"><label for="w_down">Downtime hours</label><input type="number" id="w_down" value="${esc(w.downtime)}"></div></div>
+  <div class="f"><label>Permit to work</label><div style="padding-top:8px">${isNew ? `<span class="small mut">Raised automatically and sent to the safety team when you save.</span>` : pmt ? `<a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(pmt.id)}">${esc(pmt.no)}</a> · ${esc(pmt.status === "Requested" ? "waiting for safety" : pmt.status)}` : esc(w.ptwNo || "None")}</div></div><div class="f"><label for="w_down">Downtime hours</label><input type="number" id="w_down" value="${esc(w.downtime)}"></div></div>
   <div class="f"><label for="w_desc">Description</label><textarea id="w_desc">${esc(w.description)}</textarea></div>
   <div class="grid g2"><div class="f"><label for="w_find">Findings</label><textarea id="w_find">${esc(w.findings)}</textarea></div><div class="f"><label for="w_corr">Corrective action</label><textarea id="w_corr">${esc(w.corrective)}</textarea></div></div>
   <div class="grid g2"><div class="f"><label for="w_parts">Parts / consumables</label><input type="text" id="w_parts" value="${esc(w.parts)}"></div><div class="f"><label for="w_lab">Labour hours</label><input type="number" id="w_lab" value="${esc(w.labour)}"></div></div>
@@ -760,15 +791,15 @@ function ptwForm(p, eqId) {
   open(head(p.no, `<span class="pill b">${esc(p.status)}</span>${isNew ? "" : `<button class="btn" data-act="pdfPTW" data-id="${esc(p.id)}">PDF</button>`}`) + `<p class="small mut">No work may start until this permit is approved and the precautions are in place.</p>
   <h3>1. Work details</h3><div class="grid g2"><div class="f"><label for="t_eq">Equipment</label>${eqSel("t_eq", p.equipmentId)}</div><div class="f"><label for="t_loc">Location / area</label><input type="text" id="t_loc" value="${esc(p.location)}"></div>
   <div class="f"><label for="t_from">Valid from</label><input type="datetime-local" id="t_from" value="${esc(p.validFrom)}"></div><div class="f"><label for="t_to">Valid to</label><input type="datetime-local" id="t_to" value="${esc(p.validTo)}"></div>
-  <div class="f"><label for="t_jsa">JSA / risk assessment ref.</label><input type="text" id="t_jsa" value="${esc(p.jsa)}"></div><div class="f"><label for="t_wo">Linked work order</label><input type="text" id="t_wo" value="${esc(p.woNo)}"></div></div>
+  ${isSafety() ? `<div class="f"><label for="t_jsa">Risk management reference (optional, safety team only)</label><input type="text" id="t_jsa" value="${esc(p.jsa)}"></div>` : ""}<div class="f"><label>Linked work order</label><div style="padding-top:8px">${p.woId && S.workorders[p.woId] ? `<a class="linkbtn" role="button" tabindex="0" data-wo="${esc(p.woId)}">${esc(p.woNo)}</a>` : esc(p.woNo || "None")}</div></div></div>
   <div class="f"><label for="t_desc">Description of work</label><textarea id="t_desc">${esc(p.description)}</textarea></div>
   <h3>2. Permit type</h3>${chks("types", PTW_TYPES, p.types)}<h3>3. Hazards</h3>${chks("hazards", HAZARDS, p.hazards)}<h3>4. Precautions</h3>${chks("prec", PRECAUTIONS, p.precautions)}
   <h3>5. Energy isolation (LOTO)</h3><div class="scroll"><table><thead><tr><th>Energy</th><th>Isolation point</th><th>Lock / tag no.</th><th>Isolated by</th><th>Verified by</th></tr></thead><tbody>${iso}</tbody></table></div><button class="btn s" data-act="addIso">Add row</button>
   <h3>6. Gas test</h3><div class="scroll"><table><thead><tr><th>Time</th><th>O2 %</th><th>LEL %</th><th>H2S ppm</th><th>CO ppm</th><th>Tested by</th></tr></thead><tbody>${gas}</tbody></table></div><button class="btn s" data-act="addGas">Add row</button>
   <h3>7. PPE</h3>${chks("ppe", PPE, p.ppe)}
   <div class="row" style="margin:14px 0"><button class="btn p" data-act="savePTW" data-id="${esc(p.id)}">Save permit</button></div>
-  ${isNew ? `<p class="small mut">Save first, then collect signatures.</p>` : `<h3>8. Authorisation</h3><div class="grid g3">${sigBox("perf", "Performing authority", p.sig.perf)}${sigBox("iss", "Issuing authority", p.sig.iss)}${sigBox("appr", "Approving authority", p.sig.appr)}</div>
-  <div class="row" style="margin-top:12px">${p.status === "Approved" ? `<button class="btn p" data-act="ptwSt" data-st="Active">Start work (activate)</button>` : ""}${p.status === "Active" ? `<button class="btn" data-act="ptwSt" data-st="Suspended">Suspend</button>` : ""}${p.status === "Suspended" ? `<button class="btn" data-act="ptwSt" data-st="Active">Resume</button>` : ""}${["Requested", "Approved"].includes(p.status) ? `<button class="btn d" data-act="ptwSt" data-st="Cancelled">Cancel permit</button>` : ""}</div>
+  ${isNew ? `<p class="small mut">Save first, then collect signatures.</p>` : `<h3>8. Safety approval</h3>${p.sig.appr ? `<div class="grid g3">${sigBox("appr", "Approved by (safety)", p.sig.appr)}</div>` : isSafety() ? (p.status === "Requested" ? `<p class="small mut">Check the hazards, precautions and PPE above and save, then sign to approve. Work on ${esc(p.woNo || "this job")} can start once you sign.</p><div class="grid g3">${sigBox("appr", "Safety approval", null)}</div>` : "") : `<div class="aumsg on">${p.status === "Requested" ? "Waiting for the safety team to approve. Only HSE can approve permits." : "Not approved."}</div>`}
+  <div class="row" style="margin-top:12px">${p.status === "Approved" ? `<button class="btn p" data-act="ptwSt" data-st="Active">Start work (activate)</button>` : ""}${p.status === "Active" ? `<button class="btn" data-act="ptwSt" data-st="Suspended">Suspend</button>` : ""}${p.status === "Suspended" ? `<button class="btn" data-act="ptwSt" data-st="Active">Resume</button>` : ""}${["Requested", "Approved"].includes(p.status) && isSafety() ? `<button class="btn d" data-act="ptwSt" data-st="Cancelled">Cancel permit</button>` : ""}</div>
   ${["Active", "Suspended", "Closed"].includes(p.status) ? `<h3>9. Close-out</h3>${chks("close", CLOSEOUT, p.closeout)}<div class="grid g2" style="margin-top:10px">${sigBox("cperf", "Performing authority (work complete)", p.sig.cperf)}${sigBox("ciss", "Issuing authority (permit closed)", p.sig.ciss)}</div>${p.status !== "Closed" ? `<button class="btn p" style="margin-top:12px" data-act="ptwClose">Close permit</button>` : ""}` : ""}`}
   ${(p.log || []).length ? `<h3>Activity</h3><p class="small mut">${p.log.slice().reverse().map(l => esc(l.at + " · " + l.by + " · " + l.note)).join("<br>")}</p>` : ""}`);
   $("#panel")._ptwMeta = {id: p.id, isNew, lock};
@@ -776,7 +807,7 @@ function ptwForm(p, eqId) {
 }
 function readPTW(p) {
   const rows = (attr, keys) => { const out = []; document.querySelectorAll(`input[data-${attr}]`).forEach(i => { const n = +i.dataset[attr]; (out[n] = out[n] || {})[i.dataset.k] = i.value.trim(); }); return out.filter(r => r && keys.some(k => r[k])); };
-  return Object.assign(p, {equipmentId: val("t_eq"), location: val("t_loc"), validFrom: val("t_from"), validTo: val("t_to"), jsa: val("t_jsa"), woNo: val("t_wo"), description: val("t_desc"),
+  return Object.assign(p, {equipmentId: val("t_eq"), location: val("t_loc"), validFrom: val("t_from"), validTo: val("t_to"), jsa: $("#t_jsa") ? val("t_jsa") : p.jsa, woNo: p.woNo || "", description: val("t_desc"),
     types: getChks("types"), hazards: getChks("hazards"), precautions: getChks("prec"), ppe: getChks("ppe"),
     isolations: rows("iso", ["energy", "point", "tag", "by", "verified"]), gas: rows("gas", ["time", "o2", "lel", "h2s", "co", "by"])});
 }
@@ -942,16 +973,24 @@ document.addEventListener("click", async e => {
       const meta = $("#panel")._wo, cur = S.workorders[id] || {id, no: meta.no, date: meta.date};
       if (!val("w_eq") || !val("w_desc")) return toast("Choose equipment and describe the work");
       const before = cur.status;
-      Object.assign(cur, {equipmentId: val("w_eq"), type: val("w_type"), priority: val("w_pri"), status: val("w_st"), result: val("w_res"), assignee: people.length ? personName(val("w_asg")) : val("w_asg"), assigneeId: people.length ? val("w_asg") : "", ptwNo: val("w_ptw"), downtime: num(val("w_down")), description: val("w_desc"), findings: val("w_find"), corrective: val("w_corr"), parts: val("w_parts"), labour: num(val("w_lab"))});
+      Object.assign(cur, {equipmentId: val("w_eq"), type: val("w_type"), priority: val("w_pri"), status: val("w_st"), result: val("w_res"), assignee: people.length ? personName(val("w_asg")) : val("w_asg"), assigneeId: people.length ? val("w_asg") : "", ptwNo: cur.ptwNo || "", downtime: num(val("w_down")), description: val("w_desc"), findings: val("w_find"), corrective: val("w_corr"), parts: val("w_parts"), labour: num(val("w_lab"))});
+      const pm = woPermit(cur);
+      if (pm && !permitOk(pm)) cur.status = "Waiting for permit";   // nothing starts without the permit
+      if (["Verified", "Closed"].includes(cur.status) && before !== cur.status) { if (!canSignOffWO(cur)) { cur.status = before; return toast("Only the person who assigned this, or a supervisor, can sign it off"); } cur.signoff = {name: me.name || acct && acct.email || "", at: nowStamp()}; }
+      if (pm && cur.status === "In progress" && pm.status === "Approved") { pm.status = "Active"; save("ptws", pm, "Work started on " + cur.no); }
       if (["Completed", "Verified", "Closed"].includes(cur.status) && !cur.completed) cur.completed = today();
       if (cur.hours == null && S.equipment[cur.equipmentId]) cur.hours = S.equipment[cur.equipmentId].hours;
-      save("workorders", cur, meta.isNew ? "Created" : before !== cur.status ? "Status: " + before + " → " + cur.status : "Edited"); toast("Saved"); return close();
+      if (meta.isNew) { const np = newWorkOrder(cur, "Created"); toast(`Work order saved. Permit ${np.no} sent to the safety team. Work can't start until they approve it.`); return close(); }
+      save("workorders", cur, before !== cur.status ? "Status: " + before + " → " + cur.status : "Edited"); toast("Saved"); return close();
     }
     case "delWO": if (t.dataset.sure) { remove("workorders", id); close(); return toast("Deleted"); } t.dataset.sure = 1; t.textContent = "Tap again to delete"; return;
     case "addIso": case "addGas": { const p = readPTW($("#panel")._ptw); (a === "addIso" ? p.isolations : p.gas).push({}); return ptwForm(p); }
     case "savePTW": { const meta = $("#panel")._ptwMeta, p = readPTW($("#panel")._ptw); if (!p.equipmentId || !p.description) return toast("Choose equipment and describe the work"); if (!p.types.length) return toast("Tick at least one permit type");
       save("ptws", p, meta.isNew ? "Raised" : "Edited"); toast("Permit saved"); return ptwForm(S.ptws[p.id]); }
-    case "ptwSt": { const p = S.ptws[$("#panel")._ptwMeta.id], st = t.dataset.st; const b = p.status; p.status = st; save("ptws", p, b + " → " + st); return ptwForm(p); }
+    case "ptwSt": { const p = S.ptws[$("#panel")._ptwMeta.id], st = t.dataset.st; const b = p.status; p.status = st; save("ptws", p, b + " → " + st);
+      const w = p.woId && S.workorders[p.woId]; if (w && st === "Cancelled") save("workorders", w, "Permit " + p.no + " cancelled by the safety team");
+      if (w && st === "Active" && w.status === "Open") { w.status = "In progress"; save("workorders", w, "Work started (permit active)"); }
+      return ptwForm(p); }
     case "ptwClose": { const p = S.ptws[$("#panel")._ptwMeta.id]; p.closeout = getChks("close");
       if (p.closeout.length < CLOSEOUT.length) return toast("Tick every close-out item first");
       if (!p.sig.cperf || !p.sig.ciss) return toast("Both close-out signatures are needed");
@@ -972,13 +1011,20 @@ function sign(key) {
   const panel = $("#panel");
   if (panel._rec) {
     const r = S.records[panel._rec]; r.sig[key] = s;
-    r.status = r.sig.mgr ? "Verified" : r.sig.sup ? "Supervisor signed" : "Submitted";
+    if (key === "sup" && !supervises((S.equipment[r.equipmentId] || {}).dept)) { delete r.sig.sup; return toast("Only the team's supervisor can sign this off"); }
+    r.status = r.sig.sup ? "Verified" : "Submitted";
     save("records", r, (key === "sup" ? "Supervisor" : "Rig manager") + " signed: " + s.name); return recSheet(r);
   }
   if (panel._ptwMeta) {
     const p = S.ptws[panel._ptwMeta.id]; p.sig[key] = s;
-    if (p.status === "Requested" && p.sig.perf && p.sig.iss && p.sig.appr) p.status = "Approved";
-    save("ptws", p, "Signed by " + s.name + " (" + key + ")"); return ptwForm(p);
+    if (key === "appr") {
+      if (!isSafety()) { delete p.sig.appr; return toast("Only the safety team can approve permits"); }
+      if (!(p.types || []).length) { delete p.sig.appr; return toast("Tick at least one permit type and save before approving"); }
+      p.status = "Approved";
+      const w = p.woId && S.workorders[p.woId];
+      if (w && w.status === "Waiting for permit") { w.status = "Open"; save("workorders", w, "Permit " + p.no + " approved by " + s.name + ". Work can start"); }
+    }
+    save("ptws", p, key === "appr" ? "Approved by " + s.name : "Signed by " + s.name + " (" + key + ")"); return ptwForm(p);
   }
   pads[key].signed = s; const box = pads[key].c.closest(".sigbox"); box.innerHTML = `<label>Technician</label><img class="sigimg" src="${s.img}" alt="Signature"><div class="small">${esc(s.name)} · ${esc(s.at)}</div>`;
 }
@@ -996,10 +1042,10 @@ function submitRec(p) {
   const bad = items.filter(i => ["D", "CA", "OOS"].includes(i.code));
   const oos = bad.some(i => i.code === "OOS");
   if (bad.length) {
-    save("workorders", {id: uid(), no: nextNo("workorders", "WO"), date: today(), equipmentId: p.equipmentId, type: "Corrective", hours: eq ? eq.hours : null, priority: oos ? "High" : "Medium", status: "Open", result: oos ? "OOS" : bad.some(i => i.code === "CA") ? "CA" : "D",
-      description: "From " + p.title + ": " + bad.map(i => i.activity + (i.note ? " (" + i.note + ")" : "")).join("; "), findings: r.findings, demo: p.demo}, "Raised from inspection");
+    newWorkOrder({id: uid(), no: nextNo("workorders", "WO"), date: today(), equipmentId: p.equipmentId, type: "Corrective", hours: eq ? eq.hours : null, priority: oos ? "High" : "Medium", status: "Open", result: oos ? "OOS" : bad.some(i => i.code === "CA") ? "CA" : "D",
+      description: "From " + p.title + ": " + bad.map(i => i.activity + (i.note ? " (" + i.note + ")" : "")).join("; "), findings: r.findings, demo: p.demo, createdBy: "Raised from inspection"}, "Raised from inspection");
     if (oos && eq) { eq.status = "Out of service"; }
-    toast(bad.length + " defect(s) found. Work order raised" + (oos ? "; equipment marked Out of service" : ""));
+    toast(bad.length + " defect(s) found. Work order and permit raised; the safety team must approve before work starts" + (oos ? ". Equipment marked Out of service" : ""));
   } else toast("Submitted. Waiting for supervisor sign-off");
   if (eq) save("equipment", eq, oos ? "Marked out of service" : "Hours " + eq.hours);
   close();
@@ -1065,7 +1111,7 @@ async function pdfPTW(p) {
   tbl(doc, ["Field", "Detail"], [["Location", p.location || ""], ["Description", p.description || ""], ["JSA ref.", p.jsa || ""], ["Linked work order", p.woNo || ""], ["Permit type", (p.types || []).join(", ")], ["Hazards", (p.hazards || []).join(", ")], ["Precautions", (p.precautions || []).join(", ")], ["PPE", (p.ppe || []).join(", ")]], 92);
   if (p.isolations.length) tbl(doc, ["Energy", "Isolation point", "Lock / tag", "Isolated by", "Verified by"], p.isolations.map(r => [r.energy, r.point, r.tag, r.by, r.verified]));
   if (p.gas.length) tbl(doc, ["Time", "O2 %", "LEL %", "H2S ppm", "CO ppm", "By"], p.gas.map(r => [r.time, r.o2, r.lel, r.h2s, r.co, r.by]));
-  sigs(doc, [["Performing authority", p.sig.perf], ["Issuing authority", p.sig.iss], ["Approving authority", p.sig.appr]]);
+  sigs(doc, [["Approved by (safety)", p.sig.appr]]);
   if (p.status === "Closed") { doc.lastAutoTable.finalY += 70; tbl(doc, ["Close-out (" + p.closedAt + ")"], (p.closeout || []).map(c => ["✓ " + c])); sigs(doc, [["Performing (complete)", p.sig.cperf], ["Issuing (closed)", p.sig.ciss]]); }
   download(p.no + ".pdf", doc.output("blob"));
 }
@@ -1342,6 +1388,7 @@ function postComment(kind, id) {
 function reopenParent(kind, id) {
   if (kind === "equipment" && S.equipment[id]) return eqForm(S.equipment[id]);
   if (kind === "workorders" && S.workorders[id]) return woForm(S.workorders[id]);
+  if (kind === "ptws" && S.ptws[id]) return ptwForm(S.ptws[id]);
 }
 document.addEventListener("input", e => {
   if (e.target.id !== "cmText") return;
@@ -1361,8 +1408,9 @@ function myInbox() {
   if (!acct || !acct.userId) return [];
   const seen = new Set(mineSeen());
   const tags = list("comments").filter(c => (c.mentions || []).includes(acct.userId) && !seen.has(c.id)).map(c => ({key: c.id, kind: c.parentKind, id: c.parentId, title: `${c.by} tagged you`, sub: c.text.slice(0, 90), at: c.at}));
-  const asg = list("workorders").filter(w => w.assigneeId === acct.userId && !["Completed", "Verified", "Closed"].includes(w.status)).map(w => ({key: "", kind: "workorders", id: w.id, title: `Assigned to you: ${w.no}`, sub: w.description, at: w.date}));
-  return tags.concat(asg);
+  const asg = list("workorders").filter(w => w.assigneeId === acct.userId && !["Completed", "Verified", "Closed"].includes(w.status)).map(w => ({key: "", kind: "workorders", id: w.id, title: `Assigned to you: ${w.no}${w.status === "Waiting for permit" ? " · not approved to begin yet" : ""}`, sub: w.description, at: w.date}));
+  const ptw = isSafety() ? list("ptws").filter(p => p.status === "Requested").map(p => ({key: "", kind: "ptws", id: p.id, title: `Permit to approve: ${p.no}${p.woNo ? " for " + p.woNo : ""}`, sub: p.description, at: p.date})) : [];
+  return ptw.concat(tags, asg);
 }
 
 // ---------- departments setup ----------
