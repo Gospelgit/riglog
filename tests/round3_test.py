@@ -49,11 +49,20 @@ with sync_playwright() as p:
     # 5. who needs approval when adding equipment: supervisor no; any other role in the team yes; Owner no
     def needs(pg):
         pg.evaluate("location.hash='#equipment'"); pg.wait_for_timeout(400); pg.evaluate("document.querySelector('[data-act=newEq]').click()"); pg.wait_for_timeout(300)
-        r=pg.locator("#sheet.on", has_text="Your supervisor will approve").count()>0; pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); return r
+        r=pg.locator("#sheet.on", has_text="supervisor will approve").count()>0; pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); return r
     def as_role(role):
         pull(S); [m for m in STORE["members"] if m["name"]=="Sam Super"][0]["role"]=role; push(S); S.evaluate("localStorage.clear()") if False else None
         S.add_init_script("window.__SB="+json.dumps(STORE)); S.reload(); S.wait_for_timeout(1200); return needs(S)
     for role in ["Supervisor","Rig Manager","Company Man","HSE Officer","Technician"]: print("5", role, "needs approval:", as_role(role))
     print("  owner/lead needs approval:", needs(L))
+    # 6. owner who oversees (no team) adds to Drilling, which has supervisors: needs approval; approver sees same-type equipment
+    pull(S); o=[m for m in STORE["members"] if m["name"]=="Caleb Obi"][0]; drill=o["team"]; o["team"]=None; o["team_lead"]=False
+    [m for m in STORE["members"] if m["name"]=="Sam Super"][0]["role"]="Supervisor"; L.add_init_script("window.__SB="+json.dumps(STORE)); L.evaluate("localStorage.setItem('riglog:ownerNoTeam','true')"); L.reload(); L.wait_for_timeout(1500)
+    L.evaluate("location.hash='#equipment'"); L.wait_for_timeout(400); L.evaluate("document.querySelector('[data-act=newEq]').click()"); L.wait_for_timeout(300)
+    L.select_option("#e_dept", drill); L.fill("#e_tag","MP-09"); L.fill("#e_name","Mud pump No. 1"); L.evaluate("[...document.querySelectorAll('#e_type option')].some(o=>o.value=='Mud Pump') && (document.querySelector('#e_type').value='Mud Pump')")
+    L.evaluate("document.querySelector('#sheet.on [data-act=saveEq]')?.click()"); L.wait_for_timeout(500); print("6 owner add toast:", L.inner_text("#toast")); pull(L)
+    new=[e for e in recs("equipment") if e["tag"]=="MP-09"]; print("  owner's item pending:", new and new[0].get("pending"), "| owner sees approve card:", L.locator("[data-act=eqYes]").count())
+    S.add_init_script("window.__SB="+json.dumps(STORE)); S.reload(); S.wait_for_timeout(1200); S.evaluate("location.hash='#dashboard'"); S.wait_for_timeout(500)
+    print("  supervisor card:", S.locator("#view .item", has_text="MP-09").inner_text().replace("\n"," | "))
     b.close()
 srv.terminate(); print("ERRORS:", errs)

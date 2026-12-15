@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "15 Dec 2026 (only supervisors add equipment without approval)";
+const APP_VERSION = "15 Dec 2026 (supervisors approve all team equipment)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -43,10 +43,14 @@ const supervises = team => !sb || !acct || !acct.userId || ((acct.teamLead || ac
 // Team supervisor: the lead or anyone with the Supervisor role in that team (they add and remove team members).
 const isTeamSup = () => !!acct && !!acct.team && (acct.teamLead || acct.role === "Supervisor");
 // Equipment added by crew waits for a supervisor's approval before its maintenance tasks start (Caleb, 14 Dec).
-// Only the team's supervisors (its lead or anyone with the Supervisor role in it) add equipment without approval.
-// Everyone else in the team, whatever their role, needs a supervisor to approve. Owner and Admin sit above teams and set the company up.
-const needsEqApproval = dept => !!sb && !!acct && !!acct.userId && !isAdmin() && !supervises(dept);
-const canApproveEq = e => !sb || !acct || !acct.userId || isAdmin() || supervises(e.dept);
+// The team's supervisors (its lead or anyone with the Supervisor role in it) know its equipment, so they approve
+// every item anyone else adds, to stop duplicates. Owner/Admin add directly and approve only for a team with no supervisor yet.
+const teamHasSup = dept => !!dept && people.some(p => p.team === dept && (p.team_lead || p.role === "Supervisor"));
+const needsEqApproval = dept => !!sb && !!acct && !!acct.userId && !supervises(dept) && (!isAdmin() || teamHasSup(dept));
+const canApproveEq = e => !sb || !acct || !acct.userId || supervises(e.dept) || (isAdmin() && !teamHasSup(e.dept));
+// Same-type equipment the team already has, shown to the approver so duplicates are easy to spot.
+const eqSimilar = e => list("equipment").filter(x => x.id !== e.id && !x.pending && !x.archived && x.dept === e.dept && ((e.type && x.type === e.type) || (x.name || "").toLowerCase() === (e.name || "").toLowerCase()));
+const similarNote = e => { const s = eqSimilar(e); return s.length ? `<div class="m" style="color:var(--amb,#b54708)">Team already has: ${esc(s.slice(0, 4).map(x => x.tag + " " + x.name).join(", "))}${s.length > 4 ? ` and ${s.length - 4} more` : ""}. Check it isn't a duplicate.</div>` : ""; };
 // Pick the checklist from the equipment's name, so nobody has to choose one.
 const guessType = name => { const n = (name || "").toLowerCase(), ts = templateNames();
   return ts.find(t => n === t.toLowerCase()) || ts.find(t => n.includes(t.toLowerCase())) || ts.find(t => t.toLowerCase().split(/[ /()]+/).filter(w => w.length > 3).some(w => n.includes(w))) || ""; };
@@ -776,10 +780,10 @@ function approveEq(e, yes) {
 }
 const pendingEq = () => list("equipment").filter(e => e.pending && canApproveEq(e));
 const eqNudge = () => { const ps = sb ? pendingEq() : []; if (!ps.length) return "";
-  return `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">Equipment to approve</h3><div class="list">${ps.map(e => `<div class="item a"><div><div class="t">${esc(e.tag + " · " + e.name)}</div><div class="m">${esc(e.type || "")} · added by ${esc(e.addedBy || "a team member")}</div></div><div class="end row"><button class="btn s p" data-act="eqYes" data-id="${esc(e.id)}">Approve</button><button class="btn s" data-act="eqNo" data-id="${esc(e.id)}">Decline</button></div></div>`).join("")}</div></div>`; };
+  return `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">Equipment to approve</h3><div class="list">${ps.map(e => `<div class="item a"><div><div class="t">${esc(e.tag + " · " + e.name)}</div><div class="m">${esc(e.type || "")} · added by ${esc(e.addedBy || "a team member")}</div>${similarNote(e)}</div><div class="end row"><button class="btn s p" data-act="eqYes" data-id="${esc(e.id)}">Approve</button><button class="btn s" data-act="eqNo" data-id="${esc(e.id)}">Decline</button></div></div>`).join("")}</div></div>`; };
 function eqForm(e) {
   const isNew = !e; e = e || {id: uid(), status: "In service", criticality: "Medium", hours: 0};
-  open(head(isNew ? "Add equipment" : e.tag + " · " + e.name) + `${!isNew && e.pending ? `<div class="aumsg on info">Added by ${esc(e.addedBy || "a team member")}, waiting for the team's supervisor to approve. Its maintenance tasks start once approved.${canApproveEq(e) ? `<div class="row" style="margin-top:8px"><button class="btn p" data-act="eqYes" data-id="${esc(e.id)}">Approve</button><button class="btn" data-act="eqNo" data-id="${esc(e.id)}">Decline</button></div>` : ""}</div>` : ""}${isNew && needsEqApproval(acct && acct.team) ? `<p class="small mut">Your supervisor will approve this before its maintenance tasks start.</p>` : ""}<div class="grid g2">
+  open(head(isNew ? "Add equipment" : e.tag + " · " + e.name) + `${!isNew && e.pending ? `<div class="aumsg on info">Added by ${esc(e.addedBy || "a team member")}, waiting for the team's supervisor to approve. Its maintenance tasks start once approved.${similarNote(e)}${canApproveEq(e) ? `<div class="row" style="margin-top:8px"><button class="btn p" data-act="eqYes" data-id="${esc(e.id)}">Approve</button><button class="btn" data-act="eqNo" data-id="${esc(e.id)}">Decline</button></div>` : ""}</div>` : ""}${isNew && needsEqApproval(effFilter() !== "all" ? effFilter() : myTeam()) ? `<p class="small mut">The team's supervisor will approve this before its maintenance tasks start.</p>` : ""}<div class="grid g2">
   <div class="f"><label for="e_tag">${req("Equipment ID")}</label><input type="text" id="e_tag" value="${esc(e.tag)}" placeholder="e.g. MP-01"></div>
   <div class="f"><label for="e_size">Size (if it has one, e.g. drill line 1-3/8 in)</label><input type="text" id="e_size" value="${esc(e.size)}"></div>
   <div class="f"><label for="e_name">${req("Name")}</label><input type="text" id="e_name" value="${esc(e.name)}" placeholder="e.g. Mud Pump No. 1"></div>
@@ -1069,7 +1073,7 @@ document.addEventListener("click", async e => {
       const isNew = !!t.dataset.new, cur = S.equipment[id] || {id};
       const eq = Object.assign(cur, {tag, name, size: val("e_size"), status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc"), site: val("e_site"), dept: val("e_dept"), inService: val("e_insvc"), overhaulHours: num(val("e_ohh"))});
       if (isNew) { eq.type = val("e_type");
-        if (needsEqApproval(eq.dept)) { Object.assign(eq, {pending: true, addedBy: me.name || "", addedById: acct.userId, addedAt: nowStamp()}); save("equipment", eq, "Added, waiting for supervisor approval"); toast("Sent to your supervisor for approval. Its maintenance tasks start once approved."); }
+        if (needsEqApproval(eq.dept)) { Object.assign(eq, {pending: true, addedBy: me.name || "", addedById: acct.userId, addedAt: nowStamp()}); save("equipment", eq, "Added, waiting for supervisor approval"); toast("Sent to the team's supervisor for approval. Its maintenance tasks start once approved."); }
         else { save("equipment", eq, "Added"); plansFromTemplate(eq.id, eq.type).forEach(p => { p.lastDate = today(); p.lastHours = eq.hours; p.baseline = true; save("plans", p); }); toast("Added with its maintenance tasks"); } }
       else save("equipment", eq, "Edited");
       return close();
@@ -1406,7 +1410,7 @@ const mediaOf = (kind, id) => list("media").filter(m => m.parentKind === kind &&
 let people = lsGet("people", []);   // [{user_id, name, team, role}] cached for offline @mentions
 async function loadPeople() {
   if (!sb || !acct || !acct.companyId || !online()) return;
-  const {data, error} = await sb.from("members").select("user_id,name,team,role").eq("company_id", acct.companyId);
+  const {data, error} = await sb.from("members").select("user_id,name,team,role,team_lead").eq("company_id", acct.companyId);
   if (!error) { people = data; lsSet("people", people); }
 }
 const personName = id => (people.find(p => p.user_id === id) || {}).name || "";
@@ -1594,7 +1598,7 @@ function setupApply() {
       addEq(d, cb.value, "", Math.max(1, Math.min(20, +(box.querySelector(`[data-qty="${CSS.escape(name + "|" + cb.value)}"]`) || {}).value || 1))); });
     extras.forEach(x => addEq(d, x.dataset.type, x.dataset.name, +x.dataset.qty || 1));
   });
-  close(); toast(nDept || nEq ? `Added ${nEq} equipment${nDept ? ` and ${nDept} department${nDept === 1 ? "" : "s"}` : ""}${nPend ? `. ${nPend} waiting for your supervisor's approval` : ""}` : "Nothing ticked");
+  close(); toast(nDept || nEq ? `Added ${nEq} equipment${nDept ? ` and ${nDept} department${nDept === 1 ? "" : "s"}` : ""}${nPend ? `. ${nPend} waiting for the team supervisor's approval` : ""}` : "Nothing ticked");
   if (nEq) { location.hash = "#equipment"; render(); }
 }
 
