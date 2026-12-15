@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "15 Dec 2026 (team overview and setup question)";
+const APP_VERSION = "15 Dec 2026 (only supervisors add equipment without approval)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -43,8 +43,10 @@ const supervises = team => !sb || !acct || !acct.userId || ((acct.teamLead || ac
 // Team supervisor: the lead or anyone with the Supervisor role in that team (they add and remove team members).
 const isTeamSup = () => !!acct && !!acct.team && (acct.teamLead || acct.role === "Supervisor");
 // Equipment added by crew waits for a supervisor's approval before its maintenance tasks start (Caleb, 14 Dec).
-const needsEqApproval = dept => !!sb && !!acct && !!acct.userId && !isAdmin() && !["Rig Manager", "Company Man"].includes(acct.role) && !supervises(dept);
-const canApproveEq = e => !sb || !acct || !acct.userId || isAdmin() || ["Rig Manager"].includes(acct.role) || supervises(e.dept);
+// Only the team's supervisors (its lead or anyone with the Supervisor role in it) add equipment without approval.
+// Everyone else in the team, whatever their role, needs a supervisor to approve. Owner and Admin sit above teams and set the company up.
+const needsEqApproval = dept => !!sb && !!acct && !!acct.userId && !isAdmin() && !supervises(dept);
+const canApproveEq = e => !sb || !acct || !acct.userId || isAdmin() || supervises(e.dept);
 // Pick the checklist from the equipment's name, so nobody has to choose one.
 const guessType = name => { const n = (name || "").toLowerCase(), ts = templateNames();
   return ts.find(t => n === t.toLowerCase()) || ts.find(t => n.includes(t.toLowerCase())) || ts.find(t => t.toLowerCase().split(/[ /()]+/).filter(w => w.length > 3).some(w => n.includes(w))) || ""; };

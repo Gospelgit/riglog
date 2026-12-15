@@ -46,5 +46,14 @@ with sync_playwright() as p:
     print("  remove buttons:", S.locator("[data-act=rmTeam]").count()); S.on("dialog", lambda d: d.accept()); S.evaluate("document.querySelector('[data-act=rmTeam]').click()"); S.wait_for_timeout(600); print("  toast:", S.inner_text("#toast")); pull(S)
     print("  Emeka team now:", [m["team"] for m in STORE["members"] if m["name"].startswith("Emeka")])
     M.evaluate("location.hash='#more'"); M.wait_for_timeout(300); print("  member has remove buttons:", M.locator("[data-act=rmTeam]").count(), "| sees code:", M.locator("#myCode").count())
+    # 5. who needs approval when adding equipment: supervisor no; any other role in the team yes; Owner no
+    def needs(pg):
+        pg.evaluate("location.hash='#equipment'"); pg.wait_for_timeout(400); pg.evaluate("document.querySelector('[data-act=newEq]').click()"); pg.wait_for_timeout(300)
+        r=pg.locator("#sheet.on", has_text="Your supervisor will approve").count()>0; pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); return r
+    def as_role(role):
+        pull(S); [m for m in STORE["members"] if m["name"]=="Sam Super"][0]["role"]=role; push(S); S.evaluate("localStorage.clear()") if False else None
+        S.add_init_script("window.__SB="+json.dumps(STORE)); S.reload(); S.wait_for_timeout(1200); return needs(S)
+    for role in ["Supervisor","Rig Manager","Company Man","HSE Officer","Technician"]: print("5", role, "needs approval:", as_role(role))
+    print("  owner/lead needs approval:", needs(L))
     b.close()
 srv.terminate(); print("ERRORS:", errs)
