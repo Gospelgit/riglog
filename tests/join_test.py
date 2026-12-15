@@ -17,7 +17,7 @@ def fresh(pg): pg.add_init_script("window.__SB="+json.dumps(STORE)); pg.reload()
 def signup(pg, email, name, code=None):
     pg.goto(U); pg.wait_for_timeout(500); pg.click("[data-act=auMode]"); pg.fill("#auEmail",email); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(400)
     if code: pg.fill("#coCode",code); pg.fill("#coMe", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coJoin]")
-    else: pg.fill("#coName","Blue Drilling"); pg.fill("#coMe2", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coCreate]")
+    else: pg.fill("#coName","Blue Drilling"); pg.fill("#coMe2", name if " " in name.strip() else name+" Okon"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900); pg.evaluate("localStorage.removeItem('riglog:ownerNoTeam'); dispatchEvent(new HashChangeEvent('hashchange'))")
     pg.wait_for_timeout(900)
 msg1=lambda pg: pg.inner_text("#auMsg1") if pg.locator("#auMsg1.on").count() else "(none)"
 with sync_playwright() as p:

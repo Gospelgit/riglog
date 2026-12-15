@@ -15,7 +15,7 @@ with sync_playwright() as p:
     pg.click("[data-act=auMode]"); print("sign-up note:", pg.inner_text(".auth p.small.mut")[:80])
     pg.fill("#auEmail","gospel@gmail.com"); pg.fill("#auPw","longpassword1"); pg.click("[data-act=auSignup]"); pg.wait_for_timeout(500)
     print("new company card:", pg.inner_text("#view").split("New company")[1][:80].replace("\n"," "))
-    pg.fill("#coName","Gospel Test Co"); pg.fill("#coMe2","Gospel Okon"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900)
+    pg.fill("#coName","Gospel Test Co"); pg.fill("#coMe2","Gospel Okon"); pg.click("[data-act=coCreate]"); pg.wait_for_timeout(900); pg.evaluate("localStorage.removeItem('riglog:ownerNoTeam'); dispatchEvent(new HashChangeEvent('hashchange'))"); pg.wait_for_timeout(900)
     pg.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
     print("after create:", pg.inner_text("#view")[:30].replace("\n"," "), "| msg:", pg.inner_text("#auMsg2") if pg.locator("#auMsg2").count() else "")
     pg.click("[data-act=ownerNoTeam]"); pg.wait_for_timeout(300); pg.evaluate("location.hash='#more'"); pg.wait_for_timeout(500)

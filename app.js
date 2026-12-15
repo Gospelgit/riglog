@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "14 Dec 2026 (flexible work and past jobs)";
+const APP_VERSION = "15 Dec 2026 (team overview and setup question)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -40,6 +40,14 @@ const isSafety = () => !sb || !acct || !acct.userId || acct.role === "HSE Office
 // Supervisor of a team: its lead, or anyone with the Supervisor role in that team.
 const supervises = team => !sb || !acct || !acct.userId || ((acct.teamLead || acct.role === "Supervisor") && !!team && team === acct.team);
 // Who can create (assign) work orders: supervisors and leads, plus management.
+// Team supervisor: the lead or anyone with the Supervisor role in that team (they add and remove team members).
+const isTeamSup = () => !!acct && !!acct.team && (acct.teamLead || acct.role === "Supervisor");
+// Equipment added by crew waits for a supervisor's approval before its maintenance tasks start (Caleb, 14 Dec).
+const needsEqApproval = dept => !!sb && !!acct && !!acct.userId && !isAdmin() && !["Rig Manager", "Company Man"].includes(acct.role) && !supervises(dept);
+const canApproveEq = e => !sb || !acct || !acct.userId || isAdmin() || ["Rig Manager"].includes(acct.role) || supervises(e.dept);
+// Pick the checklist from the equipment's name, so nobody has to choose one.
+const guessType = name => { const n = (name || "").toLowerCase(), ts = templateNames();
+  return ts.find(t => n === t.toLowerCase()) || ts.find(t => n.includes(t.toLowerCase())) || ts.find(t => t.toLowerCase().split(/[ /()]+/).filter(w => w.length > 3).some(w => n.includes(w))) || ""; };
 const canAssignWork = () => !sb || !acct || !acct.userId || acct.teamLead || acct.role === "Supervisor" || isAdmin() || ["Rig Manager", "Company Man"].includes(acct.role);
 // Sign-off of finished work: the person who assigned it, or a supervisor of its team (Gospel and Caleb, 14 Dec).
 const canSignOffWO = w => !sb || !acct || !acct.userId || w.createdById === acct.userId || supervises(teamOf("workorders", w.id));
@@ -304,7 +312,7 @@ function vTeamPick() {
 }
 // Join requests for team leads (their team) and the owner (all teams).
 async function loadRequests() {
-  const box = $("#reqBox"); if (!box || !sb || !online() || !(acct.teamLead || isAdmin())) return;
+  const box = $("#reqBox"); if (!box || !sb || !online() || !(isTeamSup() || isAdmin())) return;
   let q = sb.from("team_requests").select("id,team,name,message,created_at").eq("company_id", acct.companyId).eq("status", "pending");
   if (!isAdmin()) q = q.eq("team", acct.team);
   const {data, error} = await q; if (error || !data.length) { box.innerHTML = ""; return; }
@@ -363,7 +371,7 @@ const authErr = m => /invalid login/i.test(m) ? "Wrong email or password. Check 
   /valid email|invalid email|email address .* invalid/i.test(m) ? "That email doesn't look right." : m;
 // Stop waiting after 25 seconds so a weak signal never looks like a dead button.
 const withTimeout = pr => Promise.race([pr, new Promise((_, rj) => setTimeout(() => rj(new Error("timeout")), 25000))]);
-let joinConfirmed = false;
+let joinConfirmed = false, createPart = null;
 async function authAction(kind) {
   const email = val("auEmail").toLowerCase(), pw = (document.getElementById("auPw") || {}).value || "", msg = $(kind === "create" ? "#auMsg2" : kind === "join" ? "#auMsg1" : "#auMsg");
   const say = (m, ok) => { if (msg) { msg.textContent = m; msg.className = "aumsg on" + (ok ? " ok" : m.endsWith("…") ? " wait" : ""); msg.scrollIntoView({block: "nearest"}); } };
@@ -401,6 +409,10 @@ async function authAction(kind) {
           return;
         }
       }
+      const part = kind === "create" ? ((document.querySelector('input[name="coPart"]:checked') || {}).value || "all") : "", teamNm = part === "lead" ? val("coTeam").trim() : "";
+      if (kind === "create" && !val("coName").trim()) return say("Enter the company name.");
+      if (part === "lead" && !teamNm) return say("Type your team's name, like Drilling or Maintenance.");
+      if (kind === "create") createPart = {part, team: teamNm};
       const r = kind === "create" ? await sb.rpc("create_company", {p_name: val("coName"), p_member_name: name})
                                   : await sb.rpc("join_company", {p_code: val("coCode"), p_member_name: name});
       if (r.error) return say(r.error.message.includes("join code") ? "That join code was not found." : nameErr(r.error.message) ? nameErr(r.error.message) : r.error.message.includes("use your company email") ? "The database still blocks personal emails. Run migration 016 in Supabase, then try again." : r.error.message.includes("company email only") ? r.error.message.replace(/^.*company email only: /, "").replace(/ accepts only/, " only accepts") + ". Sign in with your work email." : r.error.message.includes("company email") ? "Use your company email (like name@yourcompany.com) to create a company. Personal emails such as Gmail can still join a company with its code." : r.error.message);
@@ -409,7 +421,13 @@ async function authAction(kind) {
       const {error} = await withTimeout(sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname})); return say(error ? authErr(error.message) : "Password reset email sent. Check your inbox.", !error);
     }
     if (await withTimeout(refreshAccount()) === "failed" && !acct) return say("You're signed in, but RigLog couldn't load your company. Check your signal and try again.");
-    authDraft.email = authDraft.pw = ""; authMode = "signin"; render(); flush(); pull();
+    authDraft.email = authDraft.pw = ""; authMode = "signin";
+    if (createPart && acct && acct.companyId) { const cp = createPart; createPart = null;
+      if (cp.part === "lead") { const d = {id: uid(), name: cp.team, drilling: isDrillName(cp.team)}; save("departments", d, "Created");
+        const tr = await sb.rpc("create_team", {p_company: acct.companyId, p_team: d.id});
+        if (tr.error) toast(tr.error.message.replace(/^.*?: /, "")); else { await refreshAccount(); deptFilter = d.id; lsSet("deptFilter", deptFilter); toast(`You lead ${d.name}. Team code: ${tr.data}`); } }
+      else lsSet("ownerNoTeam", true); }
+    render(); flush(); pull();
   } catch (e) { say(e && e.message === "timeout" ? "No answer from the server. Your signal may be weak. Try again." : "Could not reach the server. Check your signal and try again."); }
   finally { busy(false); }
 }
@@ -441,8 +459,14 @@ function vAccount() {
     <div class="f"><label for="coCode">Join code</label><input type="text" id="coCode" autocapitalize="characters"></div>
     <div class="f"><label for="coMe">Your full name * (first and last, used for sign-offs)</label><input type="text" id="coMe" placeholder="e.g. Caleb Memeh" autocomplete="name"></div><button class="btn p" data-act="coJoin">Join</button><div class="aumsg" id="auMsg1" role="status" aria-live="polite"></div></div>
     <div class="card"><h3 style="margin-top:0">New company</h3><p class="small mut">For the first person setting up RigLog for a company. You become its owner.</p>
-    <div class="f"><label for="coName">Company name</label><input type="text" id="coName"></div>
-    <div class="f"><label for="coMe2">Your full name * (first and last, used for sign-offs)</label><input type="text" id="coMe2" placeholder="e.g. Caleb Memeh" autocomplete="name"></div><button class="btn p" data-act="coCreate">Create company</button>
+    <div class="f"><label for="coName">${req("Company name")}</label><input type="text" id="coName"></div>
+    <div class="f"><label for="coMe2">Your full name * (first and last, used for sign-offs)</label><input type="text" id="coMe2" placeholder="e.g. Caleb Memeh" autocomplete="name"></div>
+    <div class="f"><label>${req("Your part in the company")}</label>
+      <label class="chk part"><input type="radio" name="coPart" value="all" checked> <span><b>I oversee everything</b> (no team). For a CEO, MD, HR or operations manager. You see every team's work.</span></label>
+      <label class="chk part"><input type="radio" name="coPart" value="lead"> <span><b>I lead a team.</b> You'll get a team code to share with your crew.</span></label>
+      <input type="text" id="coTeam" placeholder="Team name, e.g. Drilling, Maintenance, HSE, Cementing" style="margin:2px 0 6px 26px;width:calc(100% - 26px)" hidden>
+      <label class="chk part"><input type="radio" name="coPart" value="later"> <span><b>Not sure yet.</b> Skip for now; you can create or join a team later from More.</span></label></div>
+    <button class="btn p" data-act="coCreate">Create company</button>
     <div class="aumsg" id="auMsg2" role="status" aria-live="polite"></div></div></div>
     <p class="small" id="auMsg" role="status" style="margin-top:10px;color:var(--red,#b42318)"></p>`}`;
 }
@@ -455,7 +479,8 @@ async function vTeamLoad() {
   const canManage = m => m.user_id !== acct.userId && m.role !== "Owner" && (owner || m.role !== "Admin");
   const roleOpts = owner ? ["Admin"].concat(ROLES) : ROLES;
   box.innerHTML = data.map(m => { const other = m.user_id !== acct.userId, mg = adm && canManage(m);
-    return `<tr><td>${avatar(m.name)} ${esc(m.name || "(no name)")}${other ? "" : " (you)"}</td><td>${mg ? `<select data-role="${esc(m.user_id)}">${roleOpts.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
+    const canRm = other && m.team && !m.team_lead && !["Owner", "Admin"].includes(m.role) && (isAdmin() || (isTeamSup() && m.team === acct.team));
+    return `<tr><td>${avatar(m.name)} ${esc(m.name || "(no name)")}${canRm ? ` <button class="btn s" data-act="rmTeam" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Remove from team</button>` : ""}${other ? "" : " (you)"}</td><td>${mg ? `<select data-role="${esc(m.user_id)}">${roleOpts.map(r => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}</select>` : esc(m.role)}</td>
     <td>${adm && (mg || !other) ? `<select data-mteam="${esc(m.user_id)}" aria-label="Team"><option value="">No team</option>${depts().map(d => `<option value="${esc(d.id)}" ${d.id === m.team ? "selected" : ""}>${esc(d.name)}${d.id === m.team && m.team_lead ? " (lead)" : ""}</option>`).join("")}</select>
       ${m.team && !m.team_lead ? `<button class="btn s" data-act="mkLead" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Make lead</button>` : ""}` : esc((S.departments[m.team] || {}).name || "")}${m.team_lead && !(adm && (mg || !other)) ? " (lead)" : ""}</td>
     <td>${mg ? `<button class="btn s d" data-act="rmMember" data-id="${esc(m.user_id)}" data-name="${esc(m.name)}">Remove</button>` : ""}</td></tr>`; }).join("");
@@ -585,6 +610,26 @@ function render() {
 }
 const planRow = p => { const d = due(p); return `<div class="item ${d.st}" data-plan="${esc(p.id)}"><div><div class="t">${esc(p.title)}</div><div class="m">${esc(eqName(p.equipmentId))}${p.ptwRequired ? " · PTW" : ""}</div></div><div class="end"><span class="pill ${pillOf(d.st)}">${esc(d.label)}</span>${d.next ? `<div class="m">next ${esc(d.next)}</div>` : ""}</div></div>`; };
 
+// One simple table for management: every team, its people, equipment and what needs attention (Caleb, 14 Dec).
+function overviewCard() {
+  if (!sb || !acct || !acct.userId || !canSeeAll()) return "";
+  const teams = depts().concat([{id: "", name: "No team"}]);
+  const rows = teams.map(d => {
+    const eqs = list("equipment").filter(e => (e.dept || "") === d.id && !e.pending), ids = new Set(eqs.map(e => e.id));
+    const st = list("plans").filter(p => ids.has(p.equipmentId)).map(p => due(p).st);
+    const wos = list("workorders").filter(w => teamOf("workorders", w.id) === d.id), open = wos.filter(w => !["Verified", "Closed"].includes(w.status));
+    return {d, people: people.filter(p => (p.team || "") === d.id).length, eq: eqs.length, od: st.filter(x => x === "r").length, ds: st.filter(x => x === "a").length,
+      oos: eqs.filter(e => e.status === "Out of service").length, open: open.length, wait: open.filter(w => w.status === "Waiting for permit").length};
+  }).filter(r => r.d.id || r.eq || r.open || r.people);
+  if (!rows.length) return "";
+  const sum = k => rows.reduce((a, r) => a + r[k], 0);
+  const flags = r => [[r.od, "overdue", "r"], [r.oos, "out of service", "r"], [r.ds, "due soon", "a"], [r.wait, "waiting for permit", "a"], [r.open, "open work", "n"]].filter(x => x[0]).map(x => `<span class="pill ${x[2]}">${x[0]} ${x[1]}</span>`).join(" ") || `<span class="pill g">All clear</span>`;
+  const line = (r, name, id) => `<div class="item" ${id !== null ? `data-team="${esc(id)}" style="cursor:pointer"` : ""}><div><div class="t">${esc(name)}</div><div class="m">${r.people} ${r.people === 1 ? "person" : "people"} · ${r.eq} equipment</div></div><div class="end" style="text-align:right">${flags(r)}</div></div>`;
+  const tot = {people: sum("people"), eq: sum("eq"), od: sum("od"), ds: sum("ds"), oos: sum("oos"), open: sum("open"), wait: sum("wait")};
+  return `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">All teams at a glance</h3><div class="list">${rows.map(r => line(r, r.d.name, r.d.id)).join("")}${line(tot, "All teams", null)}</div>
+    <p class="small mut" style="margin:6px 0 0">Tap a team to see only its work. Pick "All departments" in the filter below to come back.</p></div>`;
+}
+document.addEventListener("click", e => { const tr = e.target.closest("[data-team]"); if (!tr || e.target.closest("#sheet")) return; deptFilter = tr.dataset.team || "all"; lsSet("deptFilter", deptFilter); render(); scrollTo(0, 0); });
 function vDash() {
   const ps = list("plans").filter(p => eqInDept(p.equipmentId)).map(p => [p, due(p)]);
   const n = s => ps.filter(x => x[1].st === s).length;
@@ -593,9 +638,9 @@ function vDash() {
   const activePTW = list("ptws").filter(p => ["Approved", "Active"].includes(p.status)).length;
   const urgent = ps.filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].sort - b[1].sort).slice(0, 12);
   const toSign = list("records").filter(r => r.status !== "Verified").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-  if (!list("equipment").length) return `${linkBanner()}${nameNudge()}${logoNudge()}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
+  if (!list("equipment").length) return `${linkBanner()}${nameNudge()}${logoNudge()}${eqNudge()}${overviewCard()}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
   const inbox = myInbox();
-  return `${linkBanner()}${nameNudge()}${logoNudge()}${inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : ""}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
+  return `${linkBanner()}${nameNudge()}${logoNudge()}${eqNudge()}${overviewCard()}${inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : ""}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
   <div class="grid g4" style="margin-bottom:18px"><a class="stat r" href="#schedule"><b>${n("r")}</b><span>Overdue</span></a><a class="stat a" href="#schedule"><b>${n("a")}</b><span>Due soon</span></a>
   <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
   <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
@@ -621,7 +666,7 @@ function vEquip() {
   return `<h2>Equipment</h2><div class="row" style="margin-bottom:12px"><button class="btn p" data-act="newEq">Add equipment</button><button class="btn" data-act="setup">Add suggested equipment</button>${deptPicker()}<input type="search" id="q" placeholder="Search" value="${esc(query)}" style="max-width:260px"></div>
   ${es.length ? `<div class="scroll"><table class="stack"><thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Site</th><th>Department</th><th>Status</th><th class="n">Hours</th><th>Next due</th></tr></thead><tbody>
   ${es.map(e => { const ps = list("plans").filter(p => p.equipmentId === e.id).map(due).sort((a, b) => a.sort - b.sort)[0];
-    return `<tr data-eq="${esc(e.id)}" style="cursor:pointer"><td><b>${esc(e.tag)}</b></td><td>${esc(e.name)}${e.demo ? ' <span class="pill n">sample</span>' : ""}</td><td>${esc(e.type)}</td><td>${esc(siteName(e.site))}</td><td>${esc(deptName(e.dept))}</td><td><span class="pill ${stc(e.status)}">${esc(e.status)}</span></td><td class="n">${esc((e.hours || 0).toLocaleString())}</td><td>${ps ? `<span class="pill ${pillOf(ps.st)}">${esc(ps.label)}</span>` : ""}</td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty">No equipment yet.</div>`}`;
+    return `<tr data-eq="${esc(e.id)}" style="cursor:pointer"><td><b>${esc(e.tag)}</b></td><td>${esc(e.name)}${e.demo ? ' <span class="pill n">sample</span>' : ""}</td><td>${esc(e.type)}</td><td>${esc(siteName(e.site))}</td><td>${esc(deptName(e.dept))}</td><td>${e.pending ? `<span class="pill a">Waiting for approval</span>` : `<span class="pill ${stc(e.status)}">${esc(e.status)}</span>`}</td><td class="n">${esc((e.hours || 0).toLocaleString())}</td><td>${ps ? `<span class="pill ${pillOf(ps.st)}">${esc(ps.label)}</span>` : ""}</td></tr>`; }).join("")}</tbody></table></div>` : `<div class="empty">No equipment yet.</div>`}`;
 }
 function vWork() {
   let ws = list("workorders").sort((a, b) => (b.no || "").localeCompare(a.no || ""));
@@ -663,7 +708,7 @@ function vMore() {
   <div class="row" style="margin-top:12px"><button class="btn" data-act="signOut">Sign out</button><button class="btn" data-act="leaveCo">Leave company</button><button class="btn d" data-act="delAccount">Delete my account</button></div></div>` : ""}
   <div class="card"><h3 style="margin-top:0;display:flex;align-items:center;gap:10px">${avatar(me.name, true)}<span>${esc(me.name || "You")}</span></h3><div class="f"><label for="meName">Your full name * (first and last, used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}" placeholder="e.g. Caleb Memeh" autocomplete="name"></div>
   ${sb && acct ? `<div class="f"><label>My team</label><div class="row" style="align-items:center"><b>${esc((S.departments[myTeam()] || {}).name || "No team")}</b>${acct.teamLead ? ' <span class="pill b">lead</span>' : ""}<button class="btn s" data-act="changeTeam">Change team</button></div>
-    ${acct.teamLead || (isAdmin() && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}
+    ${isTeamSup() || (isAdmin() && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}
     ${acct.teamLead ? `<details ${openHandover ? "open" : ""} id="handoverBox"><summary class="small"><b>Hand over team lead</b></summary><p class="small mut">A team always has a lead. Choose who takes over; you stay in the team as a member.</p>
       <div class="row"><select id="leadTo" style="flex:1"><option value="">${online() ? "Loading…" : "Needs signal"}</option></select><button class="btn" data-act="giveLead">Hand over</button></div></details>` : ""}</div>` : ""}
   <div class="f"><label for="meRole">Role</label><select id="meRole">${ROLES.map(r => `<option ${r === me.role ? "selected" : ""}>${r}</option>`).join("")}</select></div>
@@ -719,12 +764,24 @@ function takeSig(key) {
   return {name, at: nowStamp(), img: sm.toDataURL("image/png")};
 }
 
+function approveEq(e, yes) {
+  if (!canApproveEq(e)) return toast("Only the team's supervisor can approve equipment");
+  if (yes) { e.pending = false; e.approvedBy = me.name || ""; e.approvedAt = nowStamp(); save("equipment", e, "Approved by " + e.approvedBy);
+    if (e.type) plansFromTemplate(e.id, e.type).forEach(p => { p.lastDate = today(); p.lastHours = e.hours || 0; p.baseline = true; save("plans", p); });
+    toast(e.tag + " approved. Its maintenance tasks have started."); }
+  else { Object.assign(e, {pending: false, archived: true, archivedAt: nowStamp(), archivedBy: me.name || "", declined: true}); save("equipment", e, "Declined by " + (me.name || "supervisor")); toast(e.tag + " declined"); }
+  close();
+}
+const pendingEq = () => list("equipment").filter(e => e.pending && canApproveEq(e));
+const eqNudge = () => { const ps = sb ? pendingEq() : []; if (!ps.length) return "";
+  return `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">Equipment to approve</h3><div class="list">${ps.map(e => `<div class="item a"><div><div class="t">${esc(e.tag + " · " + e.name)}</div><div class="m">${esc(e.type || "")} · added by ${esc(e.addedBy || "a team member")}</div></div><div class="end row"><button class="btn s p" data-act="eqYes" data-id="${esc(e.id)}">Approve</button><button class="btn s" data-act="eqNo" data-id="${esc(e.id)}">Decline</button></div></div>`).join("")}</div></div>`; };
 function eqForm(e) {
   const isNew = !e; e = e || {id: uid(), status: "In service", criticality: "Medium", hours: 0};
-  open(head(isNew ? "Add equipment" : e.tag + " · " + e.name) + `<div class="grid g2">
+  open(head(isNew ? "Add equipment" : e.tag + " · " + e.name) + `${!isNew && e.pending ? `<div class="aumsg on info">Added by ${esc(e.addedBy || "a team member")}, waiting for the team's supervisor to approve. Its maintenance tasks start once approved.${canApproveEq(e) ? `<div class="row" style="margin-top:8px"><button class="btn p" data-act="eqYes" data-id="${esc(e.id)}">Approve</button><button class="btn" data-act="eqNo" data-id="${esc(e.id)}">Decline</button></div>` : ""}</div>` : ""}${isNew && needsEqApproval(acct && acct.team) ? `<p class="small mut">Your supervisor will approve this before its maintenance tasks start.</p>` : ""}<div class="grid g2">
   <div class="f"><label for="e_tag">${req("Equipment ID")}</label><input type="text" id="e_tag" value="${esc(e.tag)}" placeholder="e.g. MP-01"></div>
+  <div class="f"><label for="e_size">Size (if it has one, e.g. drill line 1-3/8 in)</label><input type="text" id="e_size" value="${esc(e.size)}"></div>
   <div class="f"><label for="e_name">${req("Name")}</label><input type="text" id="e_name" value="${esc(e.name)}" placeholder="e.g. Mud Pump No. 1"></div>
-  <div class="f"><label for="e_type">Equipment type (sets its checklists)</label>${isNew ? sel("e_type", templateNames(), e.type) : `<input type="text" id="e_type" value="${esc(e.type)}" disabled>`}</div>
+  <div class="f"><label for="e_type">Equipment type</label>${isNew ? sel("e_type", templateNames(), e.type) : `<input type="text" id="e_type" value="${esc(e.type)}" disabled>`}</div>
   <div class="f"><label for="e_status">Status</label>${sel("e_status", EQ_STATUS, e.status)}</div>
   <div class="f"><label for="e_hours">Current operating hours</label><input type="number" id="e_hours" value="${esc(e.hours ?? 0)}" inputmode="numeric"></div>
   <div class="f"><label for="e_crit">Criticality</label>${sel("e_crit", ["High", "Medium", "Low"], e.criticality)}</div>
@@ -843,6 +900,7 @@ function readPTW(p) {
 
 // ---------- actions ----------
 document.addEventListener("change", e => {
+  if (e.target.name === "coPart") { const tb = $("#coTeam"); if (tb) { tb.hidden = e.target.value !== "lead"; if (!tb.hidden) tb.focus(); } }
   if (e.target.id === "w_type") { const o = $("#w_typeOther"); if (o) { o.hidden = e.target.value !== "__other"; if (!o.hidden) o.focus(); } }
   if (e.target.id === "w_eq") { const c = $("#w_permit"); if (c) { if (e.target.value) c.checked = true; c.disabled = !!e.target.value; } }
 });
@@ -961,6 +1019,12 @@ document.addEventListener("click", async e => {
     case "auSignup": return authAction("signup");
     case "auReset": return authAction("reset");
     case "coJoin": return authAction("join");
+    case "eqYes": return approveEq(S.equipment[id], true);
+    case "eqNo": if (!confirm("Decline this equipment? It won't be added.")) return; return approveEq(S.equipment[id], false);
+    case "rmTeam": { if (!confirm(`Remove ${t.dataset.name} from the team? They stay in the company and can join a team again with a code.`)) return;
+      const r = await sb.rpc("remove_from_team", {p_company: acct.companyId, p_user: id});
+      if (r.error) return toast(/function|schema cache/i.test(r.error.message) ? "Run migration 018 in Supabase first" : r.error.message);
+      toast(t.dataset.name + " removed from the team"); loadPeople(); return vTeamLoad(); }
     case "saveJoinRules": { const pol = (document.querySelector('input[name="jpol"]:checked') || {}).value || "approve_personal";
       const doms = val("xDomains").split(/[,\s]+/).map(x => x.trim()).filter(Boolean), m = $("#jrMsg");
       if (!online()) { if (m) m.textContent = "Needs signal."; return; }
@@ -1001,8 +1065,10 @@ document.addEventListener("click", async e => {
     case "saveEq": {
       const tag = val("e_tag"), name = val("e_name"); if (!tag || !name) return toast("Equipment ID and name are needed");
       const isNew = !!t.dataset.new, cur = S.equipment[id] || {id};
-      const eq = Object.assign(cur, {tag, name, status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc"), site: val("e_site"), dept: val("e_dept"), inService: val("e_insvc"), overhaulHours: num(val("e_ohh"))});
-      if (isNew) { eq.type = val("e_type"); save("equipment", eq, "Added"); plansFromTemplate(eq.id, eq.type).forEach(p => { p.lastDate = today(); p.lastHours = eq.hours; p.baseline = true; save("plans", p); }); toast("Added with its maintenance tasks"); }
+      const eq = Object.assign(cur, {tag, name, size: val("e_size"), status: val("e_status"), hours: num(val("e_hours")) ?? 0, hoursAt: today(), criticality: val("e_crit"), make: val("e_make"), serial: val("e_serial"), certDue: val("e_cert"), location: val("e_loc"), site: val("e_site"), dept: val("e_dept"), inService: val("e_insvc"), overhaulHours: num(val("e_ohh"))});
+      if (isNew) { eq.type = val("e_type");
+        if (needsEqApproval(eq.dept)) { Object.assign(eq, {pending: true, addedBy: me.name || "", addedById: acct.userId, addedAt: nowStamp()}); save("equipment", eq, "Added, waiting for supervisor approval"); toast("Sent to your supervisor for approval. Its maintenance tasks start once approved."); }
+        else { save("equipment", eq, "Added"); plansFromTemplate(eq.id, eq.type).forEach(p => { p.lastDate = today(); p.lastHours = eq.hours; p.baseline = true; save("plans", p); }); toast("Added with its maintenance tasks"); } }
       else save("equipment", eq, "Edited");
       return close();
     }
@@ -1472,13 +1538,14 @@ function setupSheet(focusDept) {
   const card = name => {
     const ex = have.find(d => d.name === name), sug = D[name] || [], open = !!ex || name === focusDept || name === mine;
     return `<div class="card" style="margin-bottom:10px${name === mine ? ";border-color:var(--accent,#1a73e8)" : ""}"><label class="chk" style="font-weight:600"><input type="checkbox" name="sdept" value="${esc(name)}" ${open ? "checked" : ""} ${ex ? "disabled" : ""}>${esc(name)}${name === mine ? ' <span class="pill b">your team</span>' : ex ? ' <span class="pill g">added</span>' : ""}</label>
-      ${sug.length ? `<p class="small mut" style="margin:6px 0">Suggested equipment. Tick what you have and set how many.</p>
+      ${sug.length ? `<p class="small mut" style="margin:6px 0">Suggested equipment. Tick what you have and set how many (for drill line, its size).</p>
       <div class="grid g2">${sug.map(tp => { const n = list("equipment").filter(x => x.type === tp && (!ex || x.dept === ex.id)).length;
-        return `<label class="chk" style="justify-content:space-between"><span><input type="checkbox" name="seq" data-dept="${esc(name)}" value="${esc(tp)}"> ${esc(tp)}${n ? ` <span class="small mut">(${n} already)</span>` : ""}</span><input type="number" min="1" max="20" value="1" data-qty="${esc(name + "|" + tp)}" style="width:64px" aria-label="How many ${esc(tp)}"></label>`; }).join("")}</div>` : ""}
+        const grp = (window.RIGLOG_GROUPS || {})[tp], head1 = grp && sug.find(x => (window.RIGLOG_GROUPS || {})[x] === grp) === tp ? `<div class="small" style="grid-column:1/-1;margin-top:6px"><b>${esc(grp)}</b> <span class="mut">(tick each one you have)</span></div>` : "";
+        if (window.RIGLOG_BY_SIZE && window.RIGLOG_BY_SIZE.includes(tp)) return head1 + `<label class="chk" style="justify-content:space-between"><span><input type="checkbox" name="seq" data-dept="${esc(name)}" value="${esc(tp)}"> ${esc(tp)}${n ? ` <span class="small mut">(${n} already)</span>` : ""}</span><input type="text" placeholder="Size, e.g. 1-3/8 in" data-size="${esc(name + "|" + tp)}" style="width:130px"></label>`;
+        return head1 + `<label class="chk" style="justify-content:space-between"><span><input type="checkbox" name="seq" data-dept="${esc(name)}" value="${esc(tp)}"> ${esc(tp)}${n ? ` <span class="small mut">(${n} already)</span>` : ""}</span><input type="number" min="1" max="20" value="1" data-qty="${esc(name + "|" + tp)}" style="width:64px" aria-label="How many ${esc(tp)}"></label>`; }).join("")}</div>` : ""}
       <div class="xlist" data-dept="${esc(name)}"></div>
       <details style="margin-top:8px"><summary class="small"><b>+ Add other equipment</b></summary>
         <div class="grid g2" style="margin-top:6px"><div class="f"><label>Equipment name</label><input type="text" class="xname" placeholder="e.g. Choke manifold"></div>
-        <div class="f"><label>Checklist to use</label><select class="xtype">${typeOpts}</select></div>
         <div class="f"><label>How many</label><input type="number" class="xqty" min="1" max="20" value="1"></div>
         <div class="f" style="align-self:end"><button class="btn" data-act="xAdd" data-dept="${esc(name)}">+ Add</button></div></div></details></div>`; };
   const vs = visibleSites();
@@ -1490,24 +1557,25 @@ function setupSheet(focusDept) {
     <div class="row"><button class="btn p" data-act="setupDepts">Add ticked equipment</button></div>`);
 }
 function setupAddExtra(btn) {
-  const box = btn.closest(".card"), name = box.querySelector(".xname").value.trim(), type = box.querySelector(".xtype").value, q = Math.max(1, Math.min(20, +box.querySelector(".xqty").value || 1));
+  const box = btn.closest(".card"), name = box.querySelector(".xname").value.trim(), type = guessType(name), q = Math.max(1, Math.min(20, +box.querySelector(".xqty").value || 1));
   if (!name) return toast("Type the equipment name");
   const li = document.createElement("div"); li.className = "row xitem"; li.style.cssText = "justify-content:space-between;margin-top:6px";
   li.dataset.name = name; li.dataset.type = type; li.dataset.qty = q;
-  li.innerHTML = `<span class="small"><b>${esc(name)}</b> × ${q} · ${esc(type || "no checklist yet")}</span><button class="btn s" data-act="xDel" aria-label="Remove">×</button>`;
+  li.innerHTML = `<label class="chk" style="margin:0"><input type="checkbox" class="xon" checked> <span class="small"><b>${esc(name)}</b> × ${q}${type ? ` <span class="mut">· checks from ${esc(type)}</span>` : ""}</span></label><button class="btn s" data-act="xDel" aria-label="Remove">×</button>`;
   box.querySelector(".xlist").appendChild(li); box.querySelector(".xname").value = ""; box.querySelector(".xqty").value = 1;
   const dc = box.querySelector('input[name="sdept"]'); if (dc) dc.checked = true;
 }
 document.addEventListener("change", e => { if (e.target.name === "seq" && e.target.checked) { const dc = e.target.closest(".card").querySelector('input[name="sdept"]'); if (dc) dc.checked = true; } });
 function setupApply() {
   const PRE = window.RIGLOG_PREFIX || {}, setupSite = $("#setupSite") ? $("#setupSite").value : "";
-  let nEq = 0, nDept = 0;
-  const addEq = (d, tp, label, q) => {
-    const pre = (label ? "" : PRE[tp]) || (label || tp).split(/\s+/).map(w => w[0] || "").join("").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "EQ";
+  let nEq = 0, nDept = 0, nPend = 0;
+  const addEq = (d, tp, label, q, size) => {
+    const pre = PRE[tp] || (label || tp).split(/\s+/).map(w => w[0] || "").join("").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "EQ";
     for (let k = 0; k < q; k++) {
       const used = new Set(list("equipment").map(x => x.tag)); let i = 1; while (used.has(pre + "-" + String(i).padStart(2, "0"))) i++;
       const tag = pre + "-" + String(i).padStart(2, "0"), base = label || tp;
-      const eq = {id: uid(), tag, name: q > 1 || list("equipment").some(x => x.name === base) ? `${base} No. ${i}` : base, type: tp || "Other", status: "In service", criticality: "Medium", hours: 0, hoursAt: today(), dept: d.id, site: setupSite};
+      const eq = {id: uid(), tag, name: (q > 1 || list("equipment").some(x => x.name === base) ? `${base} No. ${i}` : base) + (size ? " " + size : ""), size: size || "", type: tp || "Other", status: "In service", criticality: "Medium", hours: 0, hoursAt: today(), dept: d.id, site: setupSite};
+      if (needsEqApproval(d.id)) { Object.assign(eq, {pending: true, addedBy: me.name || "", addedById: acct.userId, addedAt: nowStamp()}); save("equipment", eq, "Added from setup, waiting for supervisor approval"); nPend++; nEq++; continue; }
       save("equipment", eq, "Added from setup");
       if (tp) plansFromTemplate(eq.id, tp).forEach(p => { p.lastDate = today(); p.lastHours = 0; p.baseline = true; save("plans", p); });
       nEq++;
@@ -1515,14 +1583,16 @@ function setupApply() {
   };
   document.querySelectorAll('#panel .card').forEach(box => {
     const dc = box.querySelector('input[name="sdept"]'); if (!dc) return;
-    const name = dc.value, picks = [...box.querySelectorAll('input[name="seq"]:checked')], extras = [...box.querySelectorAll(".xitem")];
+    const name = dc.value, picks = [...box.querySelectorAll('input[name="seq"]:checked')], extras = [...box.querySelectorAll(".xitem")].filter(x => { const c = x.querySelector(".xon"); return !c || c.checked; });
     if (!dc.checked && !picks.length && !extras.length) return;
     let d = depts().find(x => x.name === name);
     if (!d) { d = {id: uid(), name, drilling: isDrillName(name)}; save("departments", d, "Created"); nDept++; }
-    picks.forEach(cb => addEq(d, cb.value, "", Math.max(1, Math.min(20, +(box.querySelector(`[data-qty="${CSS.escape(name + "|" + cb.value)}"]`) || {}).value || 1))));
+    picks.forEach(cb => { const sz = box.querySelector(`[data-size="${CSS.escape(name + "|" + cb.value)}"]`);
+      if (sz) return addEq(d, cb.value, "", 1, sz.value.trim());
+      addEq(d, cb.value, "", Math.max(1, Math.min(20, +(box.querySelector(`[data-qty="${CSS.escape(name + "|" + cb.value)}"]`) || {}).value || 1))); });
     extras.forEach(x => addEq(d, x.dataset.type, x.dataset.name, +x.dataset.qty || 1));
   });
-  close(); toast(nDept || nEq ? `Added ${nEq} equipment${nDept ? ` and ${nDept} department${nDept === 1 ? "" : "s"}` : ""}` : "Nothing ticked");
+  close(); toast(nDept || nEq ? `Added ${nEq} equipment${nDept ? ` and ${nDept} department${nDept === 1 ? "" : "s"}` : ""}${nPend ? `. ${nPend} waiting for your supervisor's approval` : ""}` : "Nothing ticked");
   if (nEq) { location.hash = "#equipment"; render(); }
 }
 

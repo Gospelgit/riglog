@@ -76,6 +76,23 @@ window.RIGLOG_TEMPLATES = {
     ["Weekly","","Deadline anchor","Inspect anchor, clamp, weight sensor and wire rope clips.","Secure; sensor reading correct."],
     ["Periodic","","Slip and cut","Slip and cut line per ton-mile programme.","Done and recorded."]
   ],
+  // Hoisting equipment, one type per item (Caleb: "hoisting equipment" is a group name, 14 Dec).
+  "Crown Block": [
+    ["Weekly","","Crown sheaves","Inspect crown sheaves, bearings, guards and bumper blocks.","Sheaves turn freely; no damage; guards fitted."],
+    ["Periodic","","Category III/IV inspection","Load path inspection per API RP 8B.","Certificate current."]
+  ],
+  "Travelling Block and Hook": [
+    ["Daily","","Block and hook","Inspect sheaves, hook latch, pins and guards.","No damage; latch works; pins secured."],
+    ["Periodic","","Category III/IV inspection","Load path inspection per API RP 8B.","Certificate current."]
+  ],
+  "Elevators and Links": [
+    ["Daily","","Elevators and links","Inspect latch, hinge pins, bore and links for wear and cracks.","Latch locks; wear within limits."],
+    ["Periodic","","Category III/IV inspection","Load path inspection per API RP 8B.","Certificate current."]
+  ],
+  "Slips and Tongs": [
+    ["Daily","","Slips and tongs","Inspect dies, inserts, hinge pins and safety lines.","Dies sharp; pins and lines secure."],
+    ["Weekly","","Tong torque gauge","Check torque gauge and load cell reading.","Reading matches; gauge undamaged."]
+  ],
   "Hoisting Equipment": [
     ["Daily","","Travelling block and hook","Inspect sheaves, hook latch, pins and guards.","No damage; latch works; pins secured."],
     ["Daily","","Elevators and links","Inspect latch, hinge pins, bore and links for wear and cracks.","Latch locks; wear within limits."],
@@ -174,14 +191,17 @@ window.RIGLOG_TEMPLATES = {
 
 // Departments and the equipment types suggested for each when a team sets up.
 window.RIGLOG_DEPTS = {
-  "Drilling": ["Top Drive", "Drawworks", "Hoisting Equipment", "Drill Line", "Mud Pump", "BOP and Well Control", "Drill String", "Mud Motor", "MWD Tool"],
+  "Drilling": ["Top Drive", "Drawworks", "Crown Block", "Travelling Block and Hook", "Elevators and Links", "Slips and Tongs", "Drill Line", "Mud Pump", "BOP and Well Control", "Drill String", "Mud Motor", "MWD Tool"],
   "Mud and Solids Control": ["Shale Shaker", "Solids Control and Degasser", "Mud Tanks and Trip Tank"],
   "Cementing": ["Cementing Unit", "Bulk Cement System", "Batch Mixer", "Cementing Head and Plugs", "High-Pressure Treating Iron"],
   "Mechanical Maintenance": ["Diesel Engine", "Air Compressor", "Crane"],
   "Electrical": ["Generator", "Power System (SCR/VFD)"],
   "HSE": ["Fire Extinguishers", "Gas Detector"]
 };
-window.RIGLOG_PREFIX = {"Top Drive": "TD", "Drawworks": "DW", "Hoisting Equipment": "HE", "Drill Line": "DL", "Mud Pump": "MP", "BOP and Well Control": "BOP",
+// Items shown under one heading on the setup screen, and items set up by size instead of quantity.
+window.RIGLOG_GROUPS = {"Crown Block": "Hoisting equipment", "Travelling Block and Hook": "Hoisting equipment", "Elevators and Links": "Hoisting equipment", "Slips and Tongs": "Hoisting equipment"};
+window.RIGLOG_BY_SIZE = ["Drill Line"];
+window.RIGLOG_PREFIX = {"Top Drive": "TD", "Drawworks": "DW", "Hoisting Equipment": "HE", "Crown Block": "CB", "Travelling Block and Hook": "TB", "Elevators and Links": "EL", "Slips and Tongs": "ST", "Drill Line": "DL", "Mud Pump": "MP", "BOP and Well Control": "BOP",
   "Drill String": "DS", "Mud Motor": "MM", "MWD Tool": "MWD", "Shale Shaker": "SS", "Solids Control and Degasser": "SC", "Mud Tanks and Trip Tank": "MT",
   "Cementing Unit": "CU", "Bulk Cement System": "BC", "Batch Mixer": "BM", "Cementing Head and Plugs": "CH", "High-Pressure Treating Iron": "HPI",
   "Diesel Engine": "DE", "Air Compressor": "AC", "Crane": "CR", "Generator": "GEN", "Power System (SCR/VFD)": "PWR", "Fire Extinguishers": "FE", "Gas Detector": "GD"};
@@ -193,7 +213,7 @@ window.RIGLOG_PREFIX = {"Top Drive": "TD", "Drawworks": "DW", "Hoisting Equipmen
 // typical = sourced industry figure in the family's unit, or null when we have no source yet.
 window.RIGLOG_MODELS = {
   "Diesel Engine": "rotating", "Generator": "rotating", "Mud Pump": "rotating", "Air Compressor": "rotating", "Crane": "rotating",
-  "Top Drive": "rotating", "Drawworks": "rotating", "Hoisting Equipment": "rotating", "Drill Line": "rotating", "Shale Shaker": "rotating",
+  "Top Drive": "rotating", "Drawworks": "rotating", "Hoisting Equipment": "rotating", "Crown Block": "rotating", "Travelling Block and Hook": "rotating", "Elevators and Links": "calendar", "Slips and Tongs": "calendar", "Drill Line": "rotating", "Shale Shaker": "rotating",
   "Solids Control and Degasser": "rotating", "Power System (SCR/VFD)": "rotating", "Cementing Unit": "rotating", "Batch Mixer": "rotating",
   "Mud Motor": "downhole", "MWD Tool": "downhole", "Drill String": "downhole",
   "BOP and Well Control": "calendar", "Mud Tanks and Trip Tank": "calendar", "Bulk Cement System": "calendar", "Cementing Head and Plugs": "calendar",
