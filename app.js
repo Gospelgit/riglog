@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "15 Dec 2026 (supervisors approve all team equipment)";
+const APP_VERSION = "15 Dec 2026 (tap the glance numbers to see items)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -617,25 +617,45 @@ function render() {
 const planRow = p => { const d = due(p); return `<div class="item ${d.st}" data-plan="${esc(p.id)}"><div><div class="t">${esc(p.title)}</div><div class="m">${esc(eqName(p.equipmentId))}${p.ptwRequired ? " · PTW" : ""}</div></div><div class="end"><span class="pill ${pillOf(d.st)}">${esc(d.label)}</span>${d.next ? `<div class="m">next ${esc(d.next)}</div>` : ""}</div></div>`; };
 
 // One simple table for management: every team, its people, equipment and what needs attention (Caleb, 14 Dec).
+// Items behind each number on "All teams at a glance". team: a team id, "" for no team, "*" for all teams.
+const OV_KINDS = {od: "Overdue tasks", oos: "Out of service", ds: "Due soon", wait: "Waiting for permit", open: "Open work", done: "Signed off in the last 7 days"};
+function ovItems(team, kind) {
+  const inT = dept => team === "*" || (dept || "") === team;
+  const eqs = list("equipment").filter(e => !e.pending && inT(e.dept)), ids = new Set(eqs.map(e => e.id));
+  if (kind === "od" || kind === "ds") return list("plans").filter(p => ids.has(p.equipmentId) && due(p).st === (kind === "od" ? "r" : "a"));
+  if (kind === "oos") return eqs.filter(e => e.status === "Out of service");
+  const wos = list("workorders").filter(w => inT(teamOf("workorders", w.id))), wk = ymd(new Date(Date.now() - 7 * 864e5));
+  if (kind === "done") return wos.filter(w => ["Verified", "Closed"].includes(w.status) && (w.completed || w.date || "") >= wk);
+  const open = wos.filter(w => !["Verified", "Closed"].includes(w.status));
+  return kind === "wait" ? open.filter(w => w.status === "Waiting for permit") : open;
+}
+function ovSheet(team, kind) {
+  const items = ovItems(team, kind), tname = team === "*" ? "All teams" : team ? (S.departments[team] || {}).name || "Team" : "No team";
+  const woRow = w => `<div class="item n" data-wo="${esc(w.id)}" style="cursor:pointer"><div><div class="t">${esc(w.no)} · ${esc(w.description || "")}</div><div class="m">${esc([w.status, eqName(w.equipmentId), w.assignee, kind === "done" && w.completed ? "done " + fmtD(w.completed) : ""].filter(Boolean).join(" · "))}</div></div></div>`;
+  const eqRow = e => `<div class="item r" data-eq="${esc(e.id)}" style="cursor:pointer"><div><div class="t">${esc(e.tag)} · ${esc(e.name)}</div><div class="m">${esc(e.type || "")}${e.location ? " · " + esc(e.location) : ""}</div></div></div>`;
+  const body = kind === "od" || kind === "ds" ? items.map(planRow) : kind === "oos" ? items.map(eqRow) : items.map(woRow);
+  open(head(OV_KINDS[kind] + " · " + tname) + (items.length ? `<p class="small mut">Tap one to open it.</p><div class="list">${body.join("")}</div>` : `<div class="empty">Nothing here now.</div>`));
+}
 function overviewCard() {
   if (!sb || !acct || !acct.userId || !canSeeAll()) return "";
   const teams = depts().concat([{id: "", name: "No team"}]);
   const rows = teams.map(d => {
-    const eqs = list("equipment").filter(e => (e.dept || "") === d.id && !e.pending), ids = new Set(eqs.map(e => e.id));
-    const st = list("plans").filter(p => ids.has(p.equipmentId)).map(p => due(p).st);
-    const wos = list("workorders").filter(w => teamOf("workorders", w.id) === d.id), open = wos.filter(w => !["Verified", "Closed"].includes(w.status));
-    return {d, people: people.filter(p => (p.team || "") === d.id).length, eq: eqs.length, od: st.filter(x => x === "r").length, ds: st.filter(x => x === "a").length,
-      oos: eqs.filter(e => e.status === "Out of service").length, open: open.length, wait: open.filter(w => w.status === "Waiting for permit").length};
-  }).filter(r => r.d.id || r.eq || r.open || r.people);
+    const c = k => ovItems(d.id, k).length;
+    return {d, people: people.filter(p => (p.team || "") === d.id).length, eq: list("equipment").filter(e => (e.dept || "") === d.id && !e.pending).length,
+      od: c("od"), ds: c("ds"), oos: c("oos"), open: c("open"), wait: c("wait"), done: c("done")};
+  }).filter(r => r.d.id || r.eq || r.open || r.people || r.done);
   if (!rows.length) return "";
   const sum = k => rows.reduce((a, r) => a + r[k], 0);
-  const flags = r => [[r.od, "overdue", "r"], [r.oos, "out of service", "r"], [r.ds, "due soon", "a"], [r.wait, "waiting for permit", "a"], [r.open, "open work", "n"]].filter(x => x[0]).map(x => `<span class="pill ${x[2]}">${x[0]} ${x[1]}</span>`).join(" ") || `<span class="pill g">All clear</span>`;
-  const line = (r, name, id) => `<div class="item" ${id !== null ? `data-team="${esc(id)}" style="cursor:pointer"` : ""}><div><div class="t">${esc(name)}</div><div class="m">${r.people} ${r.people === 1 ? "person" : "people"} · ${r.eq} equipment</div></div><div class="end" style="text-align:right">${flags(r)}</div></div>`;
-  const tot = {people: sum("people"), eq: sum("eq"), od: sum("od"), ds: sum("ds"), oos: sum("oos"), open: sum("open"), wait: sum("wait")};
-  return `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">All teams at a glance</h3><div class="list">${rows.map(r => line(r, r.d.name, r.d.id)).join("")}${line(tot, "All teams", null)}</div>
-    <p class="small mut" style="margin:6px 0 0">Tap a team to see only its work. Pick "All departments" in the filter below to come back.</p></div>`;
+  const flags = (r, id) => { const f = [["od", "overdue", "r"], ["oos", "out of service", "r"], ["ds", "due soon", "a"], ["wait", "waiting for permit", "a"], ["open", "open work", "n"], ["done", "done this week", "g"]].filter(x => r[x[0]]);
+    return f.length ? f.map(x => `<button type="button" class="pill ${x[2]} ovp" data-ov="${esc(id + "|" + x[0])}">${r[x[0]]} ${x[1]}</button>`).join(" ") : `<span class="pill g">All clear</span>`; };
+  const line = (r, name, id) => `<div class="item" ${id !== "*" ? `data-team="${esc(id)}" style="cursor:pointer"` : ""}><div><div class="t">${esc(name)}</div><div class="m">${r.people} ${r.people === 1 ? "person" : "people"} · ${r.eq} equipment</div></div><div class="end" style="text-align:right">${flags(r, id)}</div></div>`;
+  const tot = {people: sum("people"), eq: sum("eq"), od: sum("od"), ds: sum("ds"), oos: sum("oos"), open: sum("open"), wait: sum("wait"), done: sum("done")};
+  return `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">All teams at a glance</h3><div class="list">${rows.map(r => line(r, r.d.name, r.d.id)).join("")}${line(tot, "All teams", "*")}</div>
+    <p class="small mut" style="margin:6px 0 0">Tap a number to see those items. Tap a team name to see only that team's work below.</p></div>`;
 }
-document.addEventListener("click", e => { const tr = e.target.closest("[data-team]"); if (!tr || e.target.closest("#sheet")) return; deptFilter = tr.dataset.team || "all"; lsSet("deptFilter", deptFilter); render(); scrollTo(0, 0); });
+document.addEventListener("click", e => {
+  const ov = e.target.closest("[data-ov]"); if (ov) { e.stopPropagation(); const [t, k] = ov.dataset.ov.split("|"); return ovSheet(t, k); }
+  const tr = e.target.closest("[data-team]"); if (!tr || e.target.closest("#sheet")) return; deptFilter = tr.dataset.team || "all"; lsSet("deptFilter", deptFilter); render(); scrollTo(0, 0); }, true);
 function vDash() {
   const ps = list("plans").filter(p => eqInDept(p.equipmentId)).map(p => [p, due(p)]);
   const n = s => ps.filter(x => x[1].st === s).length;

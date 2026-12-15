@@ -43,7 +43,17 @@ with sync_playwright() as p:
     sync(C); C.evaluate("location.hash='#dashboard'"); C.wait_for_timeout(800)
     print("3 overview:", [r.replace("\n"," | ") for r in C.locator("#view .card:has-text('All teams at a glance') .item").all_inner_texts()])
     C.screenshot(path="/tmp/r4_overview.png", full_page=True)
-    C.evaluate("document.querySelector('.item[data-team]').click()"); C.wait_for_timeout(400); print("  after tapping first team, filter:", C.evaluate("localStorage.getItem('riglog:deptFilter')"))
+    # tap the numbers: waiting for permit (All teams), then open the work order from the list
+    C.evaluate("document.querySelector('[data-ov=\"*|wait\"]').click()"); C.wait_for_timeout(300)
+    print("  tap 'waiting for permit':", C.inner_text("#sheet.on h2") if C.locator("#sheet.on h2").count() else "no sheet", "|", C.locator("#sheet.on [data-wo]").all_inner_texts())
+    C.screenshot(path="/tmp/r4_ovsheet.png")
+    C.evaluate("document.querySelector('#sheet.on [data-wo]').click()"); C.wait_for_timeout(300); print("  opened:", C.inner_text("#sheet.on h2"))
+    C.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()"); C.wait_for_timeout(200)
+    pill=C.locator("[data-ov$='|ds']").first
+    if pill.count(): pill.evaluate("e=>e.click()"); C.wait_for_timeout(300); print("  tap 'due soon':", C.inner_text("#sheet.on h2"), "| items:", C.locator("#sheet.on [data-plan]").count()); C.evaluate("document.querySelector('#sheet.on [data-plan]').click()"); C.wait_for_timeout(300); print("  opened task:", C.inner_text("#sheet.on h2")[:60]); C.evaluate("document.querySelector('#sheet.on [data-act=close]')?.click()")
+    print("  filter unchanged by number taps:", C.evaluate("localStorage.getItem('riglog:deptFilter')"))
+    C.evaluate("location.hash='#dashboard'"); C.wait_for_timeout(300)
+    C.evaluate("document.querySelector('.item[data-team] .t').click()"); C.wait_for_timeout(400); print("  after tapping first team, filter:", C.evaluate("localStorage.getItem('riglog:deptFilter')"))
     sync(T); T.evaluate("location.hash='#dashboard'"); T.wait_for_timeout(500); print("4 team lead sees overview:", C.locator("text=All teams at a glance").count(), "/", T.locator("text=All teams at a glance").count())
     b.close()
 srv.terminate(); print("ERRORS:", errs)
