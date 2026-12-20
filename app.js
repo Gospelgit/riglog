@@ -13,7 +13,7 @@ const fmtD = s => s ? parseD(s).toLocaleDateString("en-GB", {day: "numeric", mon
 const nowStamp = () => { const d = new Date(); return ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 2600); };
-const APP_VERSION = "15 Dec 2026 (tap the glance numbers to see items)";
+const APP_VERSION = "20 Dec 2026 (job requests between companies)";
 const TYPES = ["equipment", "plans", "records", "workorders", "ptws", "templates", "departments", "reports", "crew", "hazards", "sites", "media", "comments"];
 const S = {}; TYPES.forEach(t => S[t] = {});
 const lsGet = (k, d) => { try { const v = localStorage.getItem("riglog:" + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -163,11 +163,13 @@ async function flush() {
   if (!ready || flushing || !online()) return setSync();
   flushing = true; setSync();
   while (outbox.length && online()) {
-    try { await pushOne(outbox[0]); outbox.shift(); lsSet("outbox", outbox); }
+    // Remove exactly the item sent: it may have been re-queued (saved again) while uploading, which moves it to the end.
+    const item = outbox[0];
+    try { await pushOne(item); outbox = outbox.filter(x => x !== item); lsSet("outbox", outbox); }
     catch (e) {
       const code = e && (e.code || "");
       // Bad data (Claude db) or rejected by the server rules (Supabase): drop it so the queue keeps moving.
-      if (["invalid_argument", "quota_exceeded", "42501", "23514", "22P02"].includes(code)) { outbox.shift(); lsSet("outbox", outbox); toast("Could not sync one item: " + (e.message || code)); }
+      if (["invalid_argument", "quota_exceeded", "42501", "23514", "22P02"].includes(code)) { outbox = outbox.filter(x => x !== item); lsSet("outbox", outbox); toast("Could not sync one item: " + (e.message || code)); }
       else { if (code === "revoked" || code === "not_granted") { db = null; break; } await new Promise(r => setTimeout(r, 4000)); if (sb) break; }
     }
   }
@@ -179,6 +181,7 @@ function save(t, o, note) {
   if (note) { o.log = (o.log || []).concat([{at: nowStamp(), by: o.updatedBy, note}]).slice(-40); }
   S[t][o.id] = o; idbPut(t + "/" + o.id, o);
   outbox = outbox.filter(x => !(x.t === t && x.id === o.id)); outbox.push({t, id: o.id}); lsSet("outbox", outbox);
+  if (o.requestId && (t === "workorders" || t === "ptws") && typeof reqSync === "function") reqSync(t, o);
   flush(); render();
 }
 function remove(t, id) {
@@ -219,6 +222,7 @@ async function pull() {
     pullCursor = cursor; lsSet("pullCursor", pullCursor); if (!dbReady) changed = true; dbReady = true; lastPullOk = Date.now();
   } catch (e) { if (e && /JWT|token/i.test(e.message || "")) toast("Please sign in again to sync"); }
   if (changed) render(); setSync();
+  flushReq(); loadPartners();
 }
 async function connect() {
   try { db = await window.claude?.use?.("db"); } catch { db = null; }
@@ -656,6 +660,7 @@ function overviewCard() {
 document.addEventListener("click", e => {
   const ov = e.target.closest("[data-ov]"); if (ov) { e.stopPropagation(); const [t, k] = ov.dataset.ov.split("|"); return ovSheet(t, k); }
   const tr = e.target.closest("[data-team]"); if (!tr || e.target.closest("#sheet")) return; deptFilter = tr.dataset.team || "all"; lsSet("deptFilter", deptFilter); render(); scrollTo(0, 0); }, true);
+const forYouCard = inbox => inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : "";
 function vDash() {
   const ps = list("plans").filter(p => eqInDept(p.equipmentId)).map(p => [p, due(p)]);
   const n = s => ps.filter(x => x[1].st === s).length;
@@ -664,9 +669,9 @@ function vDash() {
   const activePTW = list("ptws").filter(p => ["Approved", "Active"].includes(p.status)).length;
   const urgent = ps.filter(x => x[1].st === "r" || x[1].st === "a").sort((a, b) => a[1].sort - b[1].sort).slice(0, 12);
   const toSign = list("records").filter(r => r.status !== "Verified").sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-  if (!list("equipment").length) return `${linkBanner()}${nameNudge()}${logoNudge()}${eqNudge()}${overviewCard()}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
+  if (!list("equipment").length) return `${linkBanner()}${nameNudge()}${logoNudge()}${eqNudge()}${overviewCard()}${forYouCard(myInbox())}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><h2>Welcome to RigLog</h2><div class="card"><p>Start by setting up your departments. RigLog suggests the usual equipment for each one; keep what you have, remove what you don't, and add your own. Each item gets its maintenance checklists and schedule automatically.</p><div class="row"><button class="btn p" data-act="setup">Set up departments and equipment</button><a class="btn" href="#equipment">Add equipment one by one</a><button class="btn" data-act="demo">Load sample data to try it</button></div><p class="small mut">Sample data is clearly marked and can be cleared from More.</p></div>`;
   const inbox = myInbox();
-  return `${linkBanner()}${nameNudge()}${logoNudge()}${eqNudge()}${overviewCard()}${inbox.length ? `<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">For you</h3><div class="list">${inbox.slice(0, 8).map(x => `<div class="item b" data-inbox="${esc(x.kind + "|" + x.id + "|" + x.key)}" style="cursor:pointer"><div><div class="t">${esc(x.title)}</div><div class="m">${esc(x.sub || "")}</div></div></div>`).join("")}</div></div>` : ""}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
+  return `${linkBanner()}${nameNudge()}${logoNudge()}${eqNudge()}${overviewCard()}${forYouCard(inbox)}<div id="waitBox"></div><div id="apprBox"></div><div id="reqBox"></div><div class="row" style="align-items:center"><h2 style="margin-right:auto">${new Date().toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"})}</h2>${deptPicker()}</div>
   <div class="grid g4" style="margin-bottom:18px"><a class="stat r" href="#schedule"><b>${n("r")}</b><span>Overdue</span></a><a class="stat a" href="#schedule"><b>${n("a")}</b><span>Due soon</span></a>
   <a class="stat" href="#work"><b>${openWO}</b><span>Open work orders</span></a><a class="stat ${oos ? "r" : ""}" href="#equipment"><b>${oos}</b><span>Out of service</span></a></div>
   <div class="grid g2"><div><h3>Needs doing</h3><div class="list">${urgent.map(x => planRow(x[0])).join("") || `<div class="empty">Nothing overdue or due soon.</div>`}</div></div>
@@ -700,9 +705,9 @@ function vWork() {
   const DONE = ["Verified", "Closed"], past = ws.filter(w => DONE.includes(w.status)).sort((a, b) => (b.completed || b.date || "").localeCompare(a.completed || a.date || ""));
   const pc = p => p === "High" ? "r" : p === "Medium" ? "a" : "n";
   const card = w => `<div class="wo" data-wo="${esc(w.id)}"><div class="row"><b>${esc(w.no)}</b><span class="sp"></span><span class="pill ${pc(w.priority)}">${esc(w.priority)}</span></div><div>${esc(w.description)}</div><div class="m small mut">${esc(eqName(w.equipmentId))} · ${esc(w.type || "")}</div>${(w.tags || []).length ? `<div style="margin-top:4px">${tagPills(w)}</div>` : ""}</div>`;
-  return `<h2>Work orders</h2><div class="row" style="margin-bottom:12px">${canAssignWork() ? `<button class="btn p" data-act="newWO">New work order</button>` : ""}<div class="seg"><button data-wm="board" class="${woMode === "board" ? "on" : ""}">Board</button><button data-wm="table" class="${woMode === "table" ? "on" : ""}">Table</button><button data-wm="past" class="${woMode === "past" ? "on" : ""}">Past jobs</button></div><input type="search" id="q" placeholder="Search, or #tag" value="${esc(query)}" style="max-width:240px"></div>
+  return `<h2>Work orders</h2><div class="row" style="margin-bottom:12px">${canAssignWork() ? `<button class="btn p" data-act="newWO">New work order</button>` : ""}<div class="seg"><button data-wm="board" class="${woMode === "board" ? "on" : ""}">Board</button><button data-wm="table" class="${woMode === "table" ? "on" : ""}">Table</button><button data-wm="past" class="${woMode === "past" ? "on" : ""}">Past jobs</button>${sb && acct && acct.companyId ? `<button data-wm="req" class="${woMode === "req" ? "on" : ""}">Requests${partnerInbox().filter(x => x.kind === "jobreq").length ? " •" : ""}</button>` : ""}</div><input type="search" id="q" placeholder="Search, or #tag" value="${esc(query)}" style="max-width:240px"></div>
   ${allTags().length ? `<div class="small" style="margin:-4px 0 10px">Tags: ${allTags().map(t => `<span class="pill n tag" data-tag="${esc(t)}">#${esc(t)}</span>`).join(" ")}${query.startsWith("#") ? ` <a class="linkbtn" data-tag="">Clear</a>` : ""}</div>` : ""}
-  ${woMode === "past" ? (past.length ? `<div class="scroll"><table class="stack"><thead><tr><th>No.</th><th>Finished</th><th>Equipment</th><th>Type</th><th>Description</th><th>Done by</th><th>Signed off</th><th>Result</th></tr></thead><tbody>${past.map(w => `<tr data-wo="${esc(w.id)}" style="cursor:pointer"><td><b>${esc(w.no)}</b></td><td>${esc(fmtD(w.completed || w.date))}</td><td>${esc(eqName(w.equipmentId))}</td><td>${esc(w.type)}</td><td>${esc(w.description)} ${tagPills(w)}</td><td>${esc(w.assignee || "")}</td><td>${esc(w.signoff ? w.signoff.name : "")}</td><td>${esc(w.result || "")}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No finished jobs yet. Jobs show here once they are signed off.</div>`)
+  ${woMode === "req" ? requestsView() : woMode === "past" ? (past.length ? `<div class="scroll"><table class="stack"><thead><tr><th>No.</th><th>Finished</th><th>Equipment</th><th>Type</th><th>Description</th><th>Done by</th><th>Signed off</th><th>Result</th></tr></thead><tbody>${past.map(w => `<tr data-wo="${esc(w.id)}" style="cursor:pointer"><td><b>${esc(w.no)}</b></td><td>${esc(fmtD(w.completed || w.date))}</td><td>${esc(eqName(w.equipmentId))}</td><td>${esc(w.type)}</td><td>${esc(w.description)} ${tagPills(w)}</td><td>${esc(w.assignee || "")}</td><td>${esc(w.signoff ? w.signoff.name : "")}</td><td>${esc(w.result || "")}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No finished jobs yet. Jobs show here once they are signed off.</div>`)
   : woMode === "board" ? `<div class="board">${WO_STATUS.filter(s => !DONE.includes(s)).map(s => { const c = ws.filter(w => w.status === s); return `<div class="col"><h3>${esc(s)} <span class="mut">${c.length}</span></h3>${c.map(card).join("")}</div>`; }).join("")}</div>`
   : `<div class="scroll"><table class="stack"><thead><tr><th>No.</th><th>Date</th><th>Equipment</th><th>Type</th><th>Description</th><th>Priority</th><th>Status</th><th>Result</th></tr></thead><tbody>${ws.map(w => `<tr data-wo="${esc(w.id)}" style="cursor:pointer"><td><b>${esc(w.no)}</b></td><td>${esc(fmtD(w.date))}</td><td>${esc(eqName(w.equipmentId))}</td><td>${esc(w.type)}</td><td>${esc(w.description)} ${tagPills(w)}</td><td>${esc(w.priority)}</td><td>${esc(w.status)}</td><td>${esc(w.result || "")}</td></tr>`).join("")}</tbody></table></div>`}`;
 }
@@ -732,6 +737,7 @@ function vMore() {
     <details style="margin-top:8px"><summary class="small"><b>Delete company</b></summary><p class="small mut">Deletes the company with all its equipment, records, permits and members, for everyone. This cannot be undone. Export to Excel first if you need a copy.</p>
     <div class="row"><input type="text" id="delCoName" placeholder="Type the company name" style="flex:1"><button class="btn d" data-act="delCompany">Delete company</button></div></details>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn" data-act="signOut">Sign out</button><button class="btn" data-act="leaveCo">Leave company</button><button class="btn d" data-act="delAccount">Delete my account</button></div></div>` : ""}
+  ${linksCard()}
   <div class="card"><h3 style="margin-top:0;display:flex;align-items:center;gap:10px">${avatar(me.name, true)}<span>${esc(me.name || "You")}</span></h3><div class="f"><label for="meName">Your full name * (first and last, used for sign-offs)</label><input type="text" id="meName" value="${esc(me.name)}" placeholder="e.g. Caleb Memeh" autocomplete="name"></div>
   ${sb && acct ? `<div class="f"><label>My team</label><div class="row" style="align-items:center"><b>${esc((S.departments[myTeam()] || {}).name || "No team")}</b>${acct.teamLead ? ' <span class="pill b">lead</span>' : ""}<button class="btn s" data-act="changeTeam">Change team</button></div>
     ${isTeamSup() || (isAdmin() && myTeam()) ? `<p class="small">Team code for your crew: <b class="cond" id="myCode" style="font-size:18px;letter-spacing:.08em">…</b></p>` : ""}
@@ -770,7 +776,7 @@ const allTags = () => [...new Set(list("workorders").flatMap(w => w.tags || []))
 const tagPills = w => (w.tags || []).map(t => `<span class="pill n tag" data-tag="${esc(t)}">#${esc(t)}</span>`).join(" ");
 const workTypes = () => [...new Set(WORK_TYPES.concat(list("workorders").map(w => w.type).filter(Boolean)))];
 const val = id => { const e = document.getElementById(id); return e ? e.value.trim() : ""; };
-const sigBox = (key, role, s) => `<div class="sigbox"><label>${esc(role)}</label>${s ? `<img class="sigimg" src="${esc(s.img)}" alt="Signature"><div class="small">${esc(s.name)} · ${esc(s.at)}</div>` : `<canvas class="sig" data-pad="${key}"></canvas><div class="row" style="margin-top:6px"><input type="text" id="sn_${key}" placeholder="Name" value="${esc(me.name)}" style="flex:1"><button class="btn s" data-clear="${key}">Clear</button><button class="btn s p" data-sign="${key}">Sign</button></div>`}</div>`;
+const sigBox = (key, role, s) => `<div class="sigbox"><label>${esc(role)}</label>${s ? `${s.img ? `<img class="sigimg" src="${esc(s.img)}" alt="Signature">` : `<div class="small"><b>Approved in RigLog</b></div>`}<div class="small">${esc(s.name)} · ${esc(s.at)}</div>` : `<canvas class="sig" data-pad="${key}"></canvas><div class="row" style="margin-top:6px"><input type="text" id="sn_${key}" placeholder="Name" value="${esc(me.name)}" style="flex:1"><button class="btn s" data-clear="${key}">Clear</button><button class="btn s p" data-sign="${key}">Sign</button></div>`}</div>`;
 const pads = {};
 function initPads() {
   document.querySelectorAll("canvas[data-pad]").forEach(c => {
@@ -869,7 +875,7 @@ const permitOk = p => p && ["Approved", "Active", "Closed"].includes(p.status);
 function permitBanner(w) {
   const p = woPermit(w); if (!p) return "";
   if (p.status === "Cancelled") return `<div class="aumsg on">Permit ${esc(p.no)} was cancelled by the safety team. This work can't start. <a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(p.id)}">Open permit</a></div>`;
-  if (!permitOk(p)) return `<div class="aumsg on">Not approved to begin yet. Permit ${esc(p.no)} is waiting for the safety team. <a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(p.id)}">Open permit</a></div>`;
+  if (!permitOk(p)) return `<div class="aumsg on">Not approved to begin yet. Permit ${esc(p.no)} ${permitWaitText(p)}. <a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(p.id)}">Open permit</a></div>`;
   const by = p.sig && p.sig.appr ? ` by ${esc(p.sig.appr.name)}` : "";
   return `<div class="aumsg on ok">Permit ${esc(p.no)} approved${by}. Work can start. <a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(p.id)}">Open permit</a></div>`;
 }
@@ -878,7 +884,7 @@ function woForm(w) {
   const isNew = !w; w = w || {id: uid(), no: nextNo("workorders", "WO"), date: today(), type: "Corrective", priority: "Medium", status: "Waiting for permit"};
   const pmt = woPermit(w), waiting = isNew || (pmt && !permitOk(pmt)), signer = isNew || canSignOffWO(w);
   const stOpts = waiting ? ["Waiting for permit"] : WO_STATUS.filter(s => s !== "Waiting for permit" && (signer || !["Verified", "Closed"].includes(s) || s === w.status));
-  open(head(isNew ? "New work order" : w.no, isNew ? "" : `<button class="btn" data-act="pdfWO" data-id="${esc(w.id)}">PDF</button>`) + `${isNew ? "" : permitBanner(w)}${w.signoff ? `<div class="aumsg on ok">Signed off by ${esc(w.signoff.name)} · ${esc(w.signoff.at)}</div>` : ""}${w.createdBy ? `<p class="small mut">Assigned by ${esc(w.createdBy)}</p>` : ""}<div class="grid g2">
+  open(head(isNew ? "New work order" : w.no, isNew ? "" : `<button class="btn" data-act="pdfWO" data-id="${esc(w.id)}">PDF</button>`) + `${isNew ? "" : reqBanner(w) + permitBanner(w)}${w.signoff ? `<div class="aumsg on ok">Signed off by ${esc(w.signoff.name)} · ${esc(w.signoff.at)}</div>` : ""}${w.createdBy ? `<p class="small mut">Assigned by ${esc(w.createdBy)}</p>` : ""}<div class="grid g2">
   <div class="f"><label for="w_eq">Equipment (leave empty for a general task)</label>${eqSel("w_eq", w.equipmentId, "No equipment (general task)")}</div>
   <div class="f"><label for="w_type">${req("Type of work")}</label><select id="w_type">${workTypes().map(o => `<option ${o === w.type ? "selected" : ""}>${esc(o)}</option>`).join("")}<option value="__other">Other (type your own)</option></select><input type="text" id="w_typeOther" placeholder="Type of work, e.g. Welding" style="margin-top:6px" hidden></div>
   <div class="f"><label for="w_pri">Priority</label>${sel("w_pri", ["High", "Medium", "Low"], w.priority)}</div><div class="f"><label for="w_st">Status</label>${sel("w_st", stOpts, waiting ? "Waiting for permit" : w.status === "Waiting for permit" ? "Open" : w.status)}${!signer ? `<div class="small mut">Only the person who assigned this, or a supervisor, can sign it off as Verified.</div>` : ""}</div>
@@ -909,7 +915,7 @@ function ptwForm(p, eqId) {
   <h3>6. Gas test</h3><div class="scroll"><table><thead><tr><th>Time</th><th>O2 %</th><th>LEL %</th><th>H2S ppm</th><th>CO ppm</th><th>Tested by</th></tr></thead><tbody>${gas}</tbody></table></div><button class="btn s" data-act="addGas">Add row</button>
   <h3>7. PPE</h3>${chks("ppe", PPE, p.ppe)}
   <div class="row" style="margin:14px 0"><button class="btn p" data-act="savePTW" data-id="${esc(p.id)}">Save permit</button></div>
-  ${isNew ? `<p class="small mut">Save first, then collect signatures.</p>` : `<h3>8. Safety approval</h3>${p.sig.appr ? `<div class="grid g3">${sigBox("appr", "Approved by (safety)", p.sig.appr)}</div>` : isSafety() ? (p.status === "Requested" ? `<p class="small mut">Check the hazards, precautions and PPE above and save, then sign to approve. Work on ${esc(p.woNo || "this job")} can start once you sign.</p><div class="grid g3">${sigBox("appr", "Safety approval", null)}</div>` : "") : `<div class="aumsg on">${p.status === "Requested" ? "Waiting for the safety team to approve. Only HSE can approve permits." : "Not approved."}</div>`}
+  ${isNew ? `<p class="small mut">Save first, then collect signatures.</p>` : `<h3>8. Safety approval</h3>${extPermitNote(p)}${p.sig.appr ? `<div class="grid g3">${sigBox("appr", "Approved by (safety)", p.sig.appr)}</div>` : isSafety() && ownSigns(p) ? (p.status === "Requested" ? `<p class="small mut">Check the hazards, precautions and PPE above and save, then sign to approve. Work on ${esc(p.woNo || "this job")} can start once you sign.</p><div class="grid g3">${sigBox("appr", "Safety approval", null)}</div>` : "") : (p.requestId && !ownSigns(p) ? "" : `<div class="aumsg on">${p.status === "Requested" ? "Waiting for the safety team to approve. Only HSE can approve permits." : "Not approved."}</div>`)}
   <div class="row" style="margin-top:12px">${p.status === "Approved" ? `<button class="btn p" data-act="ptwSt" data-st="Active">Start work (activate)</button>` : ""}${p.status === "Active" ? `<button class="btn" data-act="ptwSt" data-st="Suspended">Suspend</button>` : ""}${p.status === "Suspended" ? `<button class="btn" data-act="ptwSt" data-st="Active">Resume</button>` : ""}${["Requested", "Approved"].includes(p.status) && isSafety() ? `<button class="btn d" data-act="ptwSt" data-st="Cancelled">Cancel permit</button>` : ""}</div>
   ${["Active", "Suspended", "Closed"].includes(p.status) ? `<h3>9. Close-out</h3>${chks("close", CLOSEOUT, p.closeout)}<div class="grid g2" style="margin-top:10px">${sigBox("cperf", "Performing authority (work complete)", p.sig.cperf)}${sigBox("ciss", "Issuing authority (permit closed)", p.sig.ciss)}</div>${p.status !== "Closed" ? `<button class="btn p" style="margin-top:12px" data-act="ptwClose">Close permit</button>` : ""}` : ""}`}
   ${isNew ? "" : commentBox("ptws", p.id)}
@@ -1158,7 +1164,11 @@ function sign(key) {
     const p = S.ptws[panel._ptwMeta.id]; p.sig[key] = s;
     if (key === "appr") {
       if (!isSafety()) { delete p.sig.appr; return toast("Only the safety team can approve permits"); }
+      if (!ownSigns(p)) { delete p.sig.appr; return toast("The requesting company's HSE approves this permit"); }
       if (!(p.types || []).length) { delete p.sig.appr; return toast("Tick at least one permit type and save before approving"); }
+      if (p.requestId) { const r = reqById(p.requestId);
+        save("ptws", p, "Signed by " + s.name + " (safety)"); reqCall("request_sign", {p_request: p.requestId});
+        if (otherSigns(p) && !(r && r.sig_requester)) { toast(`Signed. Waiting for ${r ? r.other_name : "the requesting company"}'s HSE too.`); return ptwForm(p); } }
       p.status = "Approved";
       const w = p.woId && S.workorders[p.woId];
       if (w && w.status === "Waiting for permit") { w.status = "Open"; save("workorders", w, "Permit " + p.no + " approved by " + s.name + ". Work can start"); }
@@ -1529,6 +1539,8 @@ function reopenParent(kind, id) {
   if (kind === "equipment" && S.equipment[id]) return eqForm(S.equipment[id]);
   if (kind === "workorders" && S.workorders[id]) return woForm(S.workorders[id]);
   if (kind === "ptws" && S.ptws[id]) return ptwForm(S.ptws[id]);
+  if (kind === "jobreq") return reqSheet(reqById(id));
+  if (kind === "link") { location.hash = "#more"; return; }
 }
 document.addEventListener("input", e => {
   if (e.target.id !== "cmText") return;
@@ -1549,8 +1561,8 @@ function myInbox() {
   const seen = new Set(mineSeen());
   const tags = list("comments").filter(c => (c.mentions || []).includes(acct.userId) && !seen.has(c.id)).map(c => ({key: c.id, kind: c.parentKind, id: c.parentId, title: `${c.by} tagged you`, sub: c.text.slice(0, 90), at: c.at}));
   const asg = list("workorders").filter(w => w.assigneeId === acct.userId && !["Completed", "Verified", "Closed"].includes(w.status)).map(w => ({key: "", kind: "workorders", id: w.id, title: `Assigned to you: ${w.no}${w.status === "Waiting for permit" ? " · not approved to begin yet" : ""}`, sub: w.description, at: w.date}));
-  const ptw = isSafety() ? list("ptws").filter(p => p.status === "Requested").map(p => ({key: "", kind: "ptws", id: p.id, title: `Permit to approve: ${p.no}${p.woNo ? " for " + p.woNo : ""}`, sub: p.description, at: p.date})) : [];
-  return ptw.concat(tags, asg);
+  const ptw = isSafety() ? list("ptws").filter(p => p.status === "Requested" && ownSigns(p) && !(p.sig && p.sig.appr)).map(p => ({key: "", kind: "ptws", id: p.id, title: `Permit to approve: ${p.no}${p.woNo ? " for " + p.woNo : ""}`, sub: p.description, at: p.date})) : [];
+  return partnerInbox().concat(ptw, tags, asg);
 }
 
 // ---------- departments setup ----------
@@ -1639,6 +1651,193 @@ function loadDemo() {
 }
 
 // ---------- start ----------
+// ---------- working with other companies (migration 019) ----------
+// Two companies link up; one sends the other a job request; the receiver accepts it as a work order in its own RigLog.
+// Both see the request's status, the permit summary and a shared comment thread. Nothing else crosses over.
+// Who approves the permit is set per request: the requesting company's HSE (default), the receiver's HSE, or both.
+let partners = lsGet("partners", {links: [], requests: []}), partnersOff = false, reqQ = lsGet("reqQ", []), partnersSig = "";
+const REL = ["contractor", "client", "supplier", "customer", "subcontractor", "main contractor"];
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
+const APPROVER = {requester: "The requesting company's HSE", receiver: "The HSE of the company doing the job", both: "Both companies' HSE"};
+const REQ_OPEN = ["Requested", "Accepted", "In progress"];
+const activeLinks = () => partners.links.filter(l => l.status === "active");
+const reqById = id => partners.requests.find(r => r.id === id);
+const reqWO = r => list("workorders").find(w => w.requestId === r.id);
+const reqPermit = r => list("ptws").find(p => p.requestId === r.id);
+async function loadPartners() {
+  if (!sb || !acct || !acct.companyId || !online() || partnersOff) return;
+  let res; try { res = await sb.rpc("partner_overview", {p_company: acct.companyId}); } catch { return; }
+  if (res.error) { if (/partner_overview|function|schema cache|does not exist/i.test(res.error.message || "")) { partnersOff = true; render(); } return; }
+  const d = res.data || {}, next = {links: d.links || [], requests: d.requests || []}, sig = JSON.stringify(next);
+  partners = next; lsSet("partners", partners); applyRequestSigs();
+  if (sig !== partnersSig) { partnersSig = sig; render(); if ($("#panel") && $("#panel")._req) reqSheet(reqById($("#panel")._req)); }
+}
+// Calls that must reach the other company even if the signal drops: queued and retried.
+function reqCall(fn, args) { reqQ.push({fn, args}); lsSet("reqQ", reqQ); flushReq(); }
+async function flushReq() {
+  if (!sb || !online() || flushReq.busy) return; flushReq.busy = true;
+  while (reqQ.length && online()) {
+    const {fn, args} = reqQ[0]; let r;
+    try { r = await sb.rpc(fn, args); } catch { break; }
+    reqQ.shift(); lsSet("reqQ", reqQ);
+    if (r.error && !/not active|finished/i.test(r.error.message || "")) toast("Couldn't update the other company: " + r.error.message);
+  }
+  flushReq.busy = false; loadPartners();
+}
+// Calls that need signal now (linking, sending, accepting, signing as the requester).
+async function pcall(fn, args, okMsg) {
+  if (!online()) { toast("This needs signal. Try again when you're back online."); return false; }
+  let r; try { r = await sb.rpc(fn, args); } catch { toast("Couldn't reach the server. Try again."); return false; }
+  if (r.error) { toast(cap(r.error.message)); return false; }
+  if (okMsg) toast(okMsg); await loadPartners(); return r.data == null ? true : r.data;
+}
+const permitSummary = p => ({no: p.no, types: p.types || [], hazards: p.hazards || [], precautions: p.precautions || [], ppe: p.ppe || [],
+  valid: p.validText || "", description: p.description || "", status: p.status, location: p.location || ""});
+const reqStatusOf = w => w.status === "In progress" || w.status === "Awaiting parts" ? "In progress" : ["Completed", "Verified", "Closed"].includes(w.status) ? w.status : "Accepted";
+// Keep the requesting company up to date when the receiver saves the linked work order or permit.
+function reqSync(t, o) {
+  const r = reqById(o.requestId); if (!r || r.outgoing || !REQ_OPEN.includes(r.status) && t === "ptws") return;
+  if (["Requested", "Declined", "Cancelled"].includes(r.status)) return;
+  if (t === "workorders") { const st = reqStatusOf(o); if (st !== r.status) { r.status = st; reqCall("request_update", {p_request: r.id, p_status: st, p_permit: null}); } }
+  if (t === "ptws") { const s = permitSummary(o); if (JSON.stringify(s) !== JSON.stringify(r.permit)) { r.permit = s; reqCall("request_update", {p_request: r.id, p_status: null, p_permit: s}); } }
+}
+// Does this company's own HSE sign this permit? (Always yes for permits not tied to a request.)
+const ownSigns = p => { if (!p || !p.requestId) return true; const r = reqById(p.requestId); const a = r ? r.permit_approver : "requester"; return a !== "requester"; };
+const otherSigns = p => { if (!p || !p.requestId) return false; const r = reqById(p.requestId); const a = r ? r.permit_approver : "requester"; return a !== "receiver"; };
+function extPermitNote(p) {
+  if (!p.requestId) return "";
+  const r = reqById(p.requestId), who = r ? r.other_name : (p.client || "the requesting company");
+  const a = r ? r.permit_approver : "requester", s = r && r.sig_requester;
+  const line = a === "receiver" ? `This job came from <b>${esc(who)}</b>. Your own safety team approves this permit.`
+    : `This job came from <b>${esc(who)}</b>. ${a === "both" ? "Their HSE and yours both" : "Their HSE"} approve${a === "both" ? "" : "s"} this permit.` +
+      (s ? ` Approved by ${esc(s.name)} (${esc(s.company)}).` : ` Waiting for ${esc(who)}'s HSE.`);
+  return `<div class="aumsg on info">${line} <a class="linkbtn" role="button" tabindex="0" data-pa="openReq" data-id="${esc(p.requestId)}">Open job request</a></div>`;
+}
+const permitWaitText = p => p.requestId && otherSigns(p) && !(reqById(p.requestId) || {}).sig_requester ? `is waiting for ${esc((reqById(p.requestId) || {}).other_name || p.client || "the requesting company")}'s HSE` : "is waiting for the safety team";
+// Receiver side: when every required signature is in, approve the local permit and open the work order.
+function applyRequestSigs() {
+  partners.requests.filter(r => !r.outgoing && ["Accepted", "In progress"].includes(r.status)).forEach(r => {
+    const p = reqPermit(r); if (!p || p.status !== "Requested") return;
+    const a = r.permit_approver, own = !!(p.sig && p.sig.appr && !p.sig.appr.remote), ext = !!r.sig_requester;
+    const done = a === "requester" ? ext : a === "receiver" ? own : own && ext; if (!done) return;
+    p.sig = p.sig || {};
+    if (ext) p.sig.ext = {name: r.sig_requester.name, company: r.sig_requester.company, at: fmtStamp(r.sig_requester.at)};
+    if (!p.sig.appr) p.sig.appr = {name: `${r.sig_requester.name} (${r.sig_requester.company} HSE)`, at: fmtStamp(r.sig_requester.at), img: "", remote: true};
+    p.status = "Approved"; save("ptws", p, `Approved by ${r.sig_requester ? r.sig_requester.name + " of " + r.sig_requester.company : p.sig.appr.name}`);
+    const w = p.woId && S.workorders[p.woId];
+    if (w && w.status === "Waiting for permit") { w.status = "Open"; save("workorders", w, "Permit " + p.no + " approved. Work can start"); }
+  });
+}
+const fmtStamp = s => { try { const d = new Date(s); return d.toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}) + " " + d.toTimeString().slice(0, 5); } catch { return s || ""; } };
+function partnerInbox() {
+  if (!sb || !acct || !acct.userId || partnersOff) return [];
+  const out = [];
+  if (isAdmin()) partners.links.filter(l => l.status === "pending" && !l.outgoing).forEach(l => out.push({key: "", kind: "link", id: l.id, title: `Link request from ${l.other_name}`, sub: `They'd be your ${l.relation}. Accept it in More.`}));
+  if (canAssignWork()) partners.requests.filter(r => !r.outgoing && r.status === "Requested").forEach(r => out.push({key: "", kind: "jobreq", id: r.id, title: `Job request from ${r.other_name}: ${r.title}`, sub: [r.site, r.due && "by " + r.due].filter(Boolean).join(" · ")}));
+  if (isSafety()) partners.requests.filter(r => mySignSide(r)).forEach(r => out.push({key: "", kind: "jobreq", id: r.id, title: `Permit to approve for ${r.other_name}: ${r.title}`, sub: r.permit ? r.permit.no + " · " + (r.permit.types || []).join(", ") : ""}));
+  return out;
+}
+const reqApproved = r => r.permit_approver === "requester" ? !!r.sig_requester : r.permit_approver === "receiver" ? !!r.sig_receiver : !!(r.sig_requester && r.sig_receiver);
+const mySignSide = r => r && r.outgoing && isSafety() && ["requester", "both"].includes(r.permit_approver) && !r.sig_requester && r.permit && (r.permit.types || []).length && ["Accepted", "In progress"].includes(r.status);
+const reqPill = s => `<span class="pill ${s === "Requested" ? "a" : ["Declined", "Cancelled"].includes(s) ? "n" : ["Completed", "Verified", "Closed"].includes(s) ? "g" : "b"}">${esc(s)}</span>`;
+function requestsView() {
+  if (partnersOff) return `<div class="empty">Working with other companies needs a database update. Ask your admin to run migration 019.</div>`;
+  const links = activeLinks(), item = r => `<div class="item n" data-pa="openReq" data-id="${esc(r.id)}" style="cursor:pointer"><div><div class="t">${esc(r.title)} ${reqPill(r.status)}</div><div class="m">${r.outgoing ? "To" : "From"} ${esc(r.other_name)}${r.wo_no ? " · " + esc(r.wo_no) : ""}${r.due ? " · by " + esc(r.due) : ""}${r.messages && r.messages.length ? " · " + r.messages.length + " comment" + (r.messages.length > 1 ? "s" : "") : ""}</div></div></div>`;
+  const rec = partners.requests.filter(r => !r.outgoing), sent = partners.requests.filter(r => r.outgoing);
+  return `<div class="row" style="margin-bottom:10px">${canAssignWork() && links.length ? `<button class="btn p" data-pa="newReq">New job request</button>` : ""}</div>
+    ${!links.length ? `<p class="small mut">Link with a client, contractor or supplier first (More, then Linked companies). Then you can send each other job requests.</p>` : ""}
+    <h3>Received</h3>${rec.length ? `<div class="list">${rec.map(item).join("")}</div>` : `<div class="empty">No job requests from other companies yet.</div>`}
+    <h3>Sent</h3>${sent.length ? `<div class="list">${sent.map(item).join("")}</div>` : `<div class="empty">You haven't sent any job requests.</div>`}`;
+}
+function reqForm() {
+  const links = activeLinks(); if (!links.length) return toast("Link with another company first (More, then Linked companies)");
+  open(head("New job request") + `<p class="small mut">Goes to the other company. They accept it as a work order in their RigLog and you both follow it here.</p>
+    <div class="f"><label for="rq_link">${req("Send to")}</label><select id="rq_link">${links.map(l => `<option value="${esc(l.id)}" data-def="${esc(l.permit_default)}">${esc(l.other_name)} (your ${esc(l.relation)})</option>`).join("")}</select></div>
+    <div class="f"><label for="rq_title">${req("What needs doing")}</label><input type="text" id="rq_title" placeholder="e.g. Service mud pump MP-01, liner leak"></div>
+    <div class="f"><label for="rq_det">Details</label><textarea id="rq_det" rows="3" placeholder="What you've seen, access, contacts"></textarea></div>
+    <div class="grid g2"><div class="f"><label for="rq_site">Site</label><input type="text" id="rq_site" placeholder="e.g. Rig 2, Ogbele"></div>
+    <div class="f"><label for="rq_eq">Equipment</label><input type="text" id="rq_eq" placeholder="e.g. MP-01 mud pump"></div>
+    <div class="f"><label for="rq_due">Needed by</label><input type="text" id="rq_due" placeholder="e.g. 10 Jan, 7am"></div>
+    <div class="f"><label for="rq_pri">Priority</label><select id="rq_pri">${["Low", "Medium", "High", "Critical"].map(x => `<option ${x === "Medium" ? "selected" : ""}>${x}</option>`).join("")}</select></div></div>
+    <div class="f"><label for="rq_appr">Who approves the permit</label><select id="rq_appr">${Object.entries(APPROVER).map(([k, v]) => `<option value="${k}" ${k === links[0].permit_default ? "selected" : ""}>${esc(v)}</option>`).join("")}</select><span class="small mut">Either company can change this later, until the permit is approved.</span></div>
+    <div class="row"><button class="btn p" data-pa="sendReq">Send request</button></div>`);
+}
+function reqSheet(r) {
+  if (!r) return toast("That request isn't here any more");
+  const fin = !REQ_OPEN.includes(r.status), canEdit = canAssignWork() && !fin && !reqApproved(r);
+  const p = r.permit, w = !r.outgoing && reqWO(r), lp = !r.outgoing && reqPermit(r);
+  const sig = (s, who) => s ? `<div class="small"><b>${esc(who)}:</b> approved by ${esc(s.name)} (${esc(s.company)}) · ${esc(fmtStamp(s.at))}</div>` : `<div class="small mut"><b>${esc(who)}:</b> not yet</div>`;
+  const needR = ["requester", "both"].includes(r.permit_approver), needV = ["receiver", "both"].includes(r.permit_approver);
+  const reqName = r.outgoing ? acct.companyName : r.other_name, recName = r.outgoing ? r.other_name : acct.companyName;
+  open(head(r.title) + `<div class="row" style="margin-bottom:8px">${reqPill(r.status)}<span class="small mut">${r.outgoing ? "Sent to" : "From"} <b>${esc(r.other_name)}</b> · by ${esc(r.created_by_name || "")} · ${esc(fmtStamp(r.created_at))}</span></div>
+    ${r.details ? `<p>${esc(r.details)}</p>` : ""}
+    <p class="small">${[r.site && "Site: " + esc(r.site), r.equipment && "Equipment: " + esc(r.equipment), r.due && "Needed by: " + esc(r.due), "Priority: " + esc(r.priority)].filter(Boolean).join(" · ")}</p>
+    ${w ? `<div class="aumsg on info">Accepted as <a class="linkbtn" role="button" tabindex="0" data-wo="${esc(w.id)}">${esc(w.no)}</a> in your RigLog.</div>` : r.wo_no ? `<p class="small">Their work order: <b>${esc(r.wo_no)}</b></p>` : ""}
+    ${!r.outgoing && r.status === "Requested" && canAssignWork() ? `<div class="card" style="margin:10px 0"><h3 style="margin-top:0">Accept this job?</h3>
+      <div class="grid g2"><div class="f"><label for="rq_team">Team</label><select id="rq_team">${depts().map(d => `<option value="${esc(d.id)}" ${d.id === myTeam() ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div>
+      <div class="f"><label for="rq_weq">Your equipment (optional)</label><select id="rq_weq"><option value="">No equipment (general task)</option>${list("equipment").filter(e => !e.pending).map(e => `<option value="${esc(e.id)}">${esc(e.tag + " · " + e.name)}</option>`).join("")}</select></div></div>
+      <div class="row"><button class="btn p" data-pa="acceptReq" data-id="${esc(r.id)}">Accept as work order</button><button class="btn" data-pa="declineReq" data-id="${esc(r.id)}">Decline</button></div></div>` : ""}
+    <h3>Permit to work</h3>
+    <div class="f"><label for="rq_apprSet">Who approves the permit</label>${canEdit ? `<select id="rq_apprSet" data-pachg="setApprover" data-id="${esc(r.id)}">${Object.entries(APPROVER).map(([k, v]) => `<option value="${k}" ${k === r.permit_approver ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>` : `<div>${esc(APPROVER[r.permit_approver])}</div>`}</div>
+    ${p ? `<p class="small"><b>${esc(p.no)}</b> · ${esc(p.status || "")}${p.valid ? " · valid " + esc(p.valid) : ""}<br>Types: ${esc((p.types || []).join(", ") || "none yet")}${(p.hazards || []).length ? "<br>Hazards: " + esc(p.hazards.join(", ")) : ""}${(p.precautions || []).length ? "<br>Precautions: " + esc(p.precautions.join(", ")) : ""}${(p.ppe || []).length ? "<br>PPE: " + esc(p.ppe.join(", ")) : ""}</p>` : `<p class="small mut">${r.status === "Requested" ? "The permit is raised when the job is accepted." : "Waiting for " + esc(recName) + " to fill in the permit."}</p>`}
+    ${needR ? sig(r.sig_requester, reqName + " HSE") : ""}${needV ? sig(r.sig_receiver || (lp && lp.sig && lp.sig.appr && !lp.sig.appr.remote ? {name: lp.sig.appr.name, company: acct.companyName, at: ""} : null), recName + " HSE") : ""}
+    ${mySignSide(r) ? `<div class="row" style="margin-top:8px"><button class="btn p" data-pa="signReq" data-id="${esc(r.id)}">Approve this permit for ${esc(acct.companyName)}</button></div><p class="small mut">Check the types, hazards and precautions above first.</p>` : ""}
+    ${!r.outgoing && lp && needV && !(lp.sig && lp.sig.appr && !lp.sig.appr.remote) ? `<p class="small">Your safety team signs it in <a class="linkbtn" role="button" tabindex="0" data-ptw="${esc(lp.id)}">${esc(lp.no)}</a>.</p>` : ""}
+    <h3>Comments</h3><div class="list">${(r.messages || []).map(m => `<div class="item ${m.mine ? "b" : "n"}"><div><div class="m"><b>${esc(m.author_name)}</b> · ${esc(m.company)} · ${esc(fmtStamp(m.at))}</div><div>${esc(m.body)}</div></div></div>`).join("") || `<div class="small mut">No comments yet. Both companies see what you write here.</div>`}</div>
+    ${!["Declined", "Cancelled"].includes(r.status) ? `<div class="f" style="margin-top:8px"><textarea id="rq_msg" rows="2" placeholder="Write to ${esc(r.other_name)}"></textarea></div><div class="row"><button class="btn" data-pa="msgReq" data-id="${esc(r.id)}">Send comment</button>${r.outgoing && canAssignWork() && REQ_OPEN.includes(r.status) ? `<button class="btn d" data-pa="cancelReq" data-id="${esc(r.id)}">Cancel request</button>` : ""}</div>` : ""}`);
+  $("#panel")._req = r.id;
+}
+const reqBanner = w => { if (!w.requestId) return ""; const r = reqById(w.requestId);
+  return `<div class="aumsg on info">Job request from <b>${esc(r ? r.other_name : w.client || "another company")}</b>. They see this job's status and permit. <a class="linkbtn" role="button" tabindex="0" data-pa="openReq" data-id="${esc(w.requestId)}">Open job request</a></div>`; };
+function linksCard() {
+  if (!sb || !acct || !acct.companyId) return "";
+  if (partnersOff) return isAdmin() ? `<div class="card"><h3 style="margin-top:0">Linked companies</h3><p class="small mut">Needs a database update: run migration 019 in Supabase.</p></div>` : "";
+  const ls = partners.links, adm = isAdmin();
+  return `<div class="card"><h3 style="margin-top:0">Linked companies</h3><p class="small mut">Link with clients, contractors, suppliers or subcontractors to send each other job requests. Only those jobs are shared, nothing else.</p>
+    ${ls.length ? `<div class="list">${ls.map(l => `<div class="item n"><div><div class="t">${esc(l.other_name)} <span class="pill b">${esc(cap(l.relation))}</span></div>
+      <div class="m">${l.status === "pending" ? (l.outgoing ? "Waiting for them to accept" : "Wants to link with you") : "Linked · permits approved by default by: " + esc(APPROVER[l.permit_default])}</div>
+      ${adm && l.status === "pending" && !l.outgoing ? `<div class="row" style="margin-top:6px"><button class="btn s p" data-pa="linkYes" data-id="${esc(l.id)}">Accept</button><button class="btn s" data-pa="linkNo" data-id="${esc(l.id)}">Decline</button></div>` : ""}
+      ${adm && l.status === "active" ? `<div class="row" style="margin-top:6px"><select data-pachg="linkDefault" data-id="${esc(l.id)}" aria-label="Default permit approver">${Object.entries(APPROVER).map(([k, v]) => `<option value="${k}" ${k === l.permit_default ? "selected" : ""}>${esc(v)}</option>`).join("")}</select><button class="btn s d" data-pa="linkEnd" data-id="${esc(l.id)}" data-name="${esc(l.other_name)}">Unlink</button></div>` : ""}</div></div>`).join("")}</div>` : `<p class="small">No linked companies yet.</p>`}
+    ${adm ? `<details style="margin-top:8px"><summary class="small"><b>+ Link a company</b></summary><p class="small mut">Ask them for their company code (in their More tab).</p>
+      <div class="grid g2"><div class="f"><label for="lkCode">Their company code</label><input type="text" id="lkCode" autocapitalize="characters" placeholder="e.g. 7F3A9C21"></div>
+      <div class="f"><label for="lkRel">They are our</label><select id="lkRel">${REL.map(x => `<option value="${esc(x)}">${esc(cap(x))}</option>`).join("")}</select></div></div>
+      <button class="btn p" data-pa="linkAsk">Send link request</button></details>` : ""}</div>`;
+}
+document.addEventListener("change", async e => {
+  const t = e.target.closest("[data-pachg]"); if (!t) return;
+  if (t.dataset.pachg === "setApprover") { if (await pcall("request_set_approver", {p_request: t.dataset.id, p_value: t.value}, "Updated who approves the permit")) reqSheet(reqById(t.dataset.id)); }
+  if (t.dataset.pachg === "linkDefault") await pcall("link_set_permit_default", {p_link: t.dataset.id, p_value: t.value}, "Default saved for new requests");
+});
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-pa]"); if (!t) return;
+  e.stopPropagation(); const id = t.dataset.id;
+  switch (t.dataset.pa) {
+    case "openReq": return reqSheet(reqById(id));
+    case "newReq": return reqForm();
+    case "sendReq": { const title = val("rq_title"); if (!title) return toast("Say what needs doing (required)");
+      const rid = await pcall("request_create", {p_link: val("rq_link"), p_company: acct.companyId, p_title: title, p_details: val("rq_det"), p_site: val("rq_site"),
+        p_equipment: val("rq_eq"), p_due: val("rq_due"), p_priority: val("rq_pri"), p_approver: val("rq_appr")}, "Job request sent");
+      if (rid) close(); return; }
+    case "acceptReq": { const r = reqById(id); if (!r) return;
+      const w = {id: uid(), no: nextNo("workorders", "WO"), date: today(), type: "Job request", priority: r.priority || "Medium", equipmentId: val("rq_weq"), team: val("rq_team"),
+        description: r.title + (r.details ? ". " + r.details : ""), tags: [r.other_name], requestId: r.id, client: r.other_name, site: r.site || ""};
+      if (!(await pcall("request_decide", {p_request: r.id, p_accept: true, p_wo_no: w.no}, `Accepted as ${w.no}. The permit has gone to ${r.permit_approver === "requester" ? r.other_name + "'s HSE once you fill it in" : "your safety team"}.`))) return;
+      r.status = "Accepted"; const p = newWorkOrder(w, "Accepted job request from " + r.other_name);
+      if (p) { p.requestId = r.id; p.client = r.other_name; p.location = p.location || r.site || ""; save("ptws", p, "Linked to job request from " + r.other_name); }
+      return reqSheet(reqById(id)); }
+    case "declineReq": if (await pcall("request_decide", {p_request: id, p_accept: false, p_wo_no: ""}, "Declined")) close(); return;
+    case "cancelReq": if (!confirm("Cancel this job request? The other company will see it as cancelled.")) return; if (await pcall("request_cancel", {p_request: id}, "Request cancelled")) reqSheet(reqById(id)); return;
+    case "msgReq": { const body = val("rq_msg"); if (!body) return; if (await pcall("request_message", {p_request: id, p_body: body})) reqSheet(reqById(id)); return; }
+    case "signReq": if (await pcall("request_sign", {p_request: id}, "Permit approved. They can start the work.")) reqSheet(reqById(id)); return;
+    case "linkAsk": { const code = val("lkCode"); if (!code) return toast("Enter their company code");
+      if (await pcall("link_request", {p_company: acct.companyId, p_code: code, p_relation: val("lkRel")}, "Link request sent. It shows once they accept.")) render(); return; }
+    case "linkYes": if (await pcall("link_decide", {p_link: id, p_accept: true}, "Linked. You can now send each other job requests.")) render(); return;
+    case "linkNo": if (await pcall("link_decide", {p_link: id, p_accept: false}, "Declined")) render(); return;
+    case "linkEnd": if (!confirm(`Unlink from ${t.dataset.name}? Open job requests between you are cancelled. Your own work orders stay.`)) return; if (await pcall("link_end", {p_link: id}, "Unlinked")) render(); return;
+  }
+}, true);
+// For automated tests only: read-only peek at state and a few sheets.
+window.__riglog = {get S() { return S; }, get outbox() { return outbox.length; }, get reqQ() { return reqQ.length; }, ptwForm: id => ptwForm(S.ptws[id]), woForm: id => woForm(S.workorders[id]), reqSheet: id => reqSheet(reqById(id))};
 (async () => {
   idb = await idbOpen(); blobDb = await blobOpen();
   (await idbAll()).forEach(([k, v]) => { const [t, id] = k.split("/"); if (S[t]) S[t][id] = v; });
